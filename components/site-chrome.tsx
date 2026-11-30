@@ -443,7 +443,7 @@ function BottomNav({ pathname, session }: { pathname: string; session: Session |
   ];
 
   return (
-    <nav aria-label="Quick navigation" className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 shadow-float backdrop-blur md:hidden">
+    <nav aria-label="Quick navigation" className="pb-safe fixed rounded-t-3xl inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 shadow-float backdrop-blur md:hidden">
       <ul className="grid grid-cols-5">
         {items.map((item) => (
           <li key={item.label}>
