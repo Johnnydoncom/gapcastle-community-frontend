@@ -82,7 +82,18 @@ function uploadPhoto(file: File, onProgress: (percent: number) => void): Promise
  * giver hands the item to Gratis Castle. A live preview sits beside the form on
  * desktop and inline on phones.
  */
-export function ListingForm({ initial, onSaved }: { initial?: Listing; onSaved: (listing: Listing, message: string) => void }) {
+export function ListingForm({
+  initial,
+  onSaved,
+  categories: serverCategories,
+  states: serverStates,
+}: {
+  initial?: Listing;
+  onSaved: (listing: Listing, message: string) => void;
+  /** Public reference data rendered by the server (shared cache); skips the browser fetch when given. */
+  categories?: Category[];
+  states?: NgState[];
+}) {
   const { user } = useSession();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -124,10 +135,13 @@ export function ListingForm({ initial, onSaved }: { initial?: Listing; onSaved: 
   const { data: categories } = useQuery({
     queryKey: ["categories"],
     queryFn: async () => (await api.get<{ data: Category[] }>("categories")).data,
+    initialData: serverCategories,
+    staleTime: 5 * 60_000,
   });
   const { data: states } = useQuery({
     queryKey: ["states"],
     queryFn: async () => (await api.get<{ data: NgState[] }>("states")).data,
+    initialData: serverStates,
     staleTime: 5 * 60_000,
   });
 

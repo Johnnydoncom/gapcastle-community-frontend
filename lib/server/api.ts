@@ -222,8 +222,19 @@ export function getListings(query: ListingQuery = {}): Promise<Paginated<Listing
   return serverGet<Paginated<Listing>>("listings", query);
 }
 
-export function getListing(slug: string, authenticated = true): Promise<{ data: Listing }> {
-  return serverGet<{ data: Listing }>(`listings/${encodeURIComponent(slug)}`, undefined, { authenticated });
+export type ListingResponse = {
+  data: Listing;
+  /** Present when asked for with `withRelated` (older APIs leave it out). */
+  related?: Listing[];
+};
+
+/**
+ * One listing, as the viewer sees it. `withRelated` asks the API to include the
+ * "More in this category" items in the same response — one round trip instead of two.
+ * Calls with the same arguments in one render (metadata + page) share a single request.
+ */
+export function getListing(slug: string, { withRelated = false }: { withRelated?: boolean } = {}): Promise<ListingResponse> {
+  return serverGet<ListingResponse>(`listings/${encodeURIComponent(slug)}`, { with_related: withRelated });
 }
 
 export function getRelatedListings(listingId: number): Promise<{ data: Listing[] }> {
@@ -280,13 +291,23 @@ export function getReviews(): Promise<{ data: Review[] }> {
   return unwrap(cachedReviews());
 }
 
+/** True when the request carries a session cookie (it may still have expired). */
+export async function hasSession(): Promise<boolean> {
+  return (await cookies()).has(SESSION_COOKIE);
+}
+
 export type ViewerResponse = {
   data: Account;
   meta: { unread_notifications: number; unread_conversations: number };
 };
 
-/** The signed-in member, or null for visitors. */
-export function getViewer(): Promise<ViewerResponse | null> {
+/**
+ * The signed-in member, or null for visitors. Without a session cookie the answer is
+ * always "nobody", so visitors cost no API call at all.
+ */
+export async function getViewer(): Promise<ViewerResponse | null> {
+  if (!(await hasSession())) return null;
+
   return serverGet<ViewerResponse>("auth/me").catch((error: unknown) => {
     if (error instanceof ServerApiError && error.status === 401) {
       return null;

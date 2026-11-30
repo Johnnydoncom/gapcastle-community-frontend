@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { notFound, permanentRedirect } from "next/navigation";
 import { AlertTriangle, BadgeCheck, CalendarDays, ChevronRight, Hash, Info, MapPin, Package, PackageCheck, Palette, Ruler, ShieldCheck, Sparkles, Tag, Timer, Truck, type LucideIcon } from "lucide-react";
 import { RichTextContent } from "@/components/editor/rich-text-editor";
 import { ItemActions } from "@/components/items/item-actions";
@@ -9,7 +8,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { TimeAgo } from "@/components/ui/time-ago";
 import { CONDITION_LABELS, LISTING_STATUS_LABELS, toListingRow } from "@/lib/gapcastle";
-import { ServerApiError, getListing, getRelatedListings, getStates } from "@/lib/server/api";
+import { getStates } from "@/lib/server/api";
 import { JsonLd } from "@/components/seo/json-ld";
 import { absoluteUrl, categoryPath, listingPath, profilePath } from "@/lib/site";
 import type { Listing, NgState } from "@/lib/types";
@@ -26,30 +25,16 @@ const ITEM_CONDITION: Record<Listing["condition"], string> = {
  * Server-rendered item detail page. Desktop: gallery + details on the left and a
  * sticky "request box" on the right. Phones: edge-to-edge gallery, stacked
  * sections and a sticky action bar (rendered by ItemActions).
+ *
+ * The route loads the listing (and its related items) once and passes them in, so this
+ * component makes no per-item API calls of its own. Hub states come from the shared cache.
  */
-export async function ItemPage({ slug }: { slug: string }) {
-  let listing: Listing;
-
-  try {
-    listing = (await getListing(slug)).data;
-  } catch (error) {
-    if (error instanceof ServerApiError && error.status === 404) {
-      notFound();
-    }
-    throw error;
-  }
-
+export async function ItemPage({ listing, related: relatedListings }: { listing: Listing; related: Listing[] }) {
   const canonicalSlug = listing.slug || String(listing.id);
-
-  // Old numeric links resolve on the API; send visitors to the canonical slug.
-  if (listing.slug && listing.slug !== slug) {
-    permanentRedirect(listingPath(listing.slug));
-  }
-
-  const [related, hubStates] = await Promise.all([
-    listing.status === "available" ? relatedListings(listing.id) : Promise.resolve([]),
-    getStates().then((response) => response.data.filter((state) => state.pickup_available)).catch((): NgState[] => []),
-  ]);
+  const related = relatedListings.map(toListingRow);
+  const hubStates = await getStates()
+    .then((response) => response.data.filter((state) => state.pickup_available))
+    .catch((): NgState[] => []);
   const giver = listing.giver;
   const images = listing.images ?? [];
   const statusLabel = listing.status === "available" ? null : LISTING_STATUS_LABELS[listing.status] ?? listing.status;
@@ -118,7 +103,7 @@ export async function ItemPage({ slug }: { slug: string }) {
 
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold text-primary">Free</span>
-                <span className="text-sm text-muted-foreground">· no payment for the item or delivery</span>
+                <span className="text-sm text-muted-foreground">· no payment for the item</span>
               </div>
 
               <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
@@ -250,15 +235,6 @@ function CollectionOptions({ hubStates }: { hubStates: NgState[] }) {
       </div>
     </div>
   );
-}
-
-async function relatedListings(listingId: number) {
-  try {
-    const response = await getRelatedListings(listingId);
-    return response.data.map(toListingRow);
-  } catch {
-    return [];
-  }
 }
 
 function itemJsonLd(listing: Listing, canonical: string) {

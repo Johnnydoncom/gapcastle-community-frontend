@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, CalendarClock, MailCheck, PackageCheck, PackageX, Pencil, Receipt } from "lucide-react";
 import { RequestCheckout } from "@/components/request/request-checkout";
 import { Button } from "@/components/ui/button";
-import { ServerApiError, getListing, getStates, getViewer } from "@/lib/server/api";
+import { ServerApiError, getListing, getStates, getViewer, hasSession } from "@/lib/server/api";
 import { listingPath } from "@/lib/site";
 import type { Listing, NgState } from "@/lib/types";
 
@@ -14,19 +14,21 @@ import type { Listing, NgState } from "@/lib/types";
  */
 export async function RequestCheckoutPage({ slug }: { slug: string }) {
   const checkoutPath = `${listingPath(slug)}/request`;
-  const viewer = await getViewer();
+  const signInPath = `/login?next=${encodeURIComponent(checkoutPath)}`;
+  // Visitors without a session are redirected without any API call; for members the
+  // account and the listing load in parallel instead of one after the other.
+  if (!(await hasSession())) redirect(signInPath);
 
-  if (!viewer) {
-    redirect(`/login?next=${encodeURIComponent(checkoutPath)}`);
-  }
+  const [viewer, listingResult] = await Promise.all([
+    getViewer(),
+    getListing(slug).then((response) => response.data, (error: unknown) => error),
+  ]);
 
-  let listing: Listing;
-  try {
-    listing = (await getListing(slug)).data;
-  } catch (error) {
-    if (error instanceof ServerApiError && error.status === 404) notFound();
-    throw error;
-  }
+  if (!viewer) redirect(signInPath);
+
+  if (listingResult instanceof ServerApiError && listingResult.status === 404) notFound();
+  if (listingResult instanceof Error) throw listingResult;
+  const listing: Listing = listingResult as Listing;
 
   const itemPath = listingPath(listing.slug || listing.id);
   const myOrder = listing.viewer_request && ["accepted", "completed"].includes(listing.viewer_request.status) ? listing.viewer_request : null;

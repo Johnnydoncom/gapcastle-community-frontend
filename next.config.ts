@@ -44,6 +44,12 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  // Crawlers matching this get title, description, canonical and Open Graph tags in <head>
+  // (blocking) instead of streamed into <body>. This is Next's default list plus Googlebot,
+  // which Next leaves out because it runs JavaScript — but a canonical link outside <head>
+  // is ignored in the raw HTML, and item/profile/category pages stream their metadata.
+  htmlLimitedBots:
+    /Googlebot|[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight|TelegramBot/i,
   turbopack: {
     rules: {
       "*.css": {

@@ -1,12 +1,11 @@
 import Image from "next/image";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ArrowRight, Package } from "lucide-react";
 import { ExplorePage } from "@/components/routes/explore-page";
 import { Button } from "@/components/ui/button";
 import type { ExploreFilters } from "@/lib/explore";
 import { categoryIcon } from "@/lib/gapcastle";
-import { ServerApiError, getCategories, getCategory } from "@/lib/server/api";
+import { getCategories } from "@/lib/server/api";
 import { JsonLd } from "@/components/seo/json-ld";
 import { absoluteUrl, categoryPath } from "@/lib/site";
 import type { Category } from "@/lib/types";
@@ -93,19 +92,8 @@ export function CategoriesSkeleton() {
   );
 }
 
-/** /categories/[slug] — the explore page with the category fixed. */
-export async function CategoryPage({ slug, filters }: { slug: string; filters: ExploreFilters }) {
-  let category: Category;
-
-  try {
-    category = (await getCategory(slug)).data;
-  } catch (error) {
-    if (error instanceof ServerApiError && error.status === 404) {
-      notFound();
-    }
-    throw error;
-  }
-
+/** /categories/[slug] — the explore page with the category fixed. The route loads the category. */
+export function CategoryPage({ category, filters }: { category: Category; filters: ExploreFilters }) {
   return (
     <ExplorePage
       basePath={categoryPath(category.slug)}

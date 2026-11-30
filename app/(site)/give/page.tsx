@@ -3,6 +3,7 @@ import { withSeoOverrides } from "@/lib/server/page-metadata";
 import { GivePage } from "@/components/routes/give-page";
 import { PageJsonLd } from "@/components/seo/page-json-ld";
 import { breadcrumbJsonLd } from "@/lib/seo";
+import { getCategories, getStates } from "@/lib/server/api";
 
 const baseMetadata: Metadata = {
   title: "Give an item — Share free items with your community",
@@ -16,10 +17,16 @@ export function generateMetadata(): Promise<Metadata> {
   return withSeoOverrides("give", baseMetadata);
 }
 
-export default function Page() {
+/** Categories and states come from the shared cache (prerendered), so the form needs no browser fetch for them. */
+export default async function Page() {
+  const [categories, states] = await Promise.all([
+    getCategories().then((response) => response.data).catch(() => undefined),
+    getStates().then((response) => response.data).catch(() => undefined),
+  ]);
+
   return (
     <>
-      <GivePage />
+      <GivePage categories={categories} states={states} />
       <PageJsonLd
         pageKey="give"
         data={[

@@ -1,37 +1,20 @@
 import Link from "next/link";
-import { notFound, permanentRedirect } from "next/navigation";
 import { BadgeCheck, CalendarDays, Gift, MapPin, Package, ShieldCheck } from "lucide-react";
 import { ItemCard } from "@/components/items/item-card";
 import { ProfileActions } from "@/components/profile/profile-actions";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { toListingRow } from "@/lib/gapcastle";
-import { ServerApiError, getProfile } from "@/lib/server/api";
-import { profilePath } from "@/lib/site";
+import type { getProfile } from "@/lib/server/api";
 import { memberSince } from "@/lib/utils";
 
 /**
  * Server-rendered public member profile. The profile details and their items
  * are crawlable; reporting and blocking stay in a small client island.
+ * The route loads the profile once and passes it in.
  */
-export async function ProfilePage({ slug }: { slug: string }) {
-  let profile: Awaited<ReturnType<typeof getProfile>>;
-
-  try {
-    profile = await getProfile(slug);
-  } catch (error) {
-    if (error instanceof ServerApiError && error.status === 404) {
-      notFound();
-    }
-    throw error;
-  }
-
+export function ProfilePage({ profile }: { profile: Awaited<ReturnType<typeof getProfile>> }) {
   const member = profile.data;
-
-  if (member.slug && member.slug !== slug) {
-    permanentRedirect(profilePath(member.slug));
-  }
-
   const listings = profile.listings.map(toListingRow);
 
   return (

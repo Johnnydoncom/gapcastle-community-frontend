@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CategoryPage } from "@/components/routes/categories-page";
 import { ExploreSkeleton } from "@/components/routes/explore-page";
@@ -7,6 +8,7 @@ import { parseExploreFilters, type RawSearchParams } from "@/lib/explore";
 import { collectionPageJsonLd, breadcrumbJsonLd } from "@/lib/seo";
 import { ServerApiError, getCategory } from "@/lib/server/api";
 import { categoryPath } from "@/lib/site";
+import type { Category } from "@/lib/types";
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -55,37 +57,36 @@ export async function generateMetadata({ params }: Pick<Props, "params">): Promi
 
 export default function Page({ params, searchParams }: Props) {
   return (
-    <>
-      <Suspense fallback={<ExploreSkeleton />}>
-        {Promise.all([params, searchParams]).then(([{ slug }, raw]) => (
-          <CategoryPageWithJsonLd slug={slug} filters={parseExploreFilters(raw, slug)} />
-        ))}
-      </Suspense>
-    </>
+    <Suspense fallback={<ExploreSkeleton />}>
+      <CategoryContent params={params} searchParams={searchParams} />
+    </Suspense>
   );
 }
 
-async function CategoryPageWithJsonLd({ slug, filters }: { slug: string; filters: ReturnType<typeof parseExploreFilters> }) {
-  let categoryName = slug;
+async function CategoryContent({ params, searchParams }: Props) {
+  const [{ slug }, raw] = await Promise.all([params, searchParams]);
+
+  let category: Category;
   try {
-    const { data: category } = await getCategory(slug);
-    categoryName = category.name;
-  } catch {
-    // Fall through with slug as name
+    // Shared cache entry: the same lookup generateMetadata made.
+    category = (await getCategory(slug)).data;
+  } catch (error) {
+    if (error instanceof ServerApiError && error.status === 404) notFound();
+    throw error;
   }
 
   return (
     <>
-      <CategoryPage slug={slug} filters={filters} />
+      <CategoryPage category={category} filters={parseExploreFilters(raw, slug)} />
       <JsonLd data={collectionPageJsonLd({
-        name: `Free ${categoryName}`,
-        description: `Browse free ${categoryName.toLowerCase()} on Gratis Castle — Nigeria's free community marketplace.`,
-        url: categoryPath(slug),
+        name: `Free ${category.name}`,
+        description: `Browse free ${category.name.toLowerCase()} on Gratis Castle — Nigeria's free community marketplace.`,
+        url: categoryPath(category.slug),
       })} />
       <JsonLd data={breadcrumbJsonLd([
         { name: "Home", url: "/" },
         { name: "Categories", url: "/categories" },
-        { name: categoryName, url: categoryPath(slug) },
+        { name: category.name, url: categoryPath(category.slug) },
       ])} />
     </>
   );

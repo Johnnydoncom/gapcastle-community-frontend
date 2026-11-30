@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound, permanentRedirect } from "next/navigation";
 import { Suspense } from "react";
 import { ProfilePage } from "@/components/routes/profile-page";
 import { JsonLd } from "@/components/seo/json-ld";
@@ -49,21 +50,31 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default function Page({ params }: Props) {
   return (
     <Suspense fallback={<ProfileSkeleton />}>
-      {params.then(({ slug }) => <ProfilePageWithJsonLd slug={slug} />)}
+      <ProfileContent params={params} />
     </Suspense>
   );
 }
 
-async function ProfilePageWithJsonLd({ slug }: { slug: string }) {
-  const member = await getProfile(slug)
-    .then(({ data }) => data)
-    .catch(() => null);
+/** One profile request per visit: generateMetadata's identical call is served from React's request cache. */
+async function ProfileContent({ params }: Props) {
+  const { slug } = await params;
 
-  if (!member) return <ProfilePage slug={slug} />;
+  let profile: Awaited<ReturnType<typeof getProfile>>;
+  try {
+    profile = await getProfile(slug);
+  } catch (error) {
+    if (error instanceof ServerApiError && error.status === 404) notFound();
+    throw error;
+  }
+
+  const member = profile.data;
+  if (member.slug && member.slug !== slug) {
+    permanentRedirect(profilePath(member.slug));
+  }
 
   return (
     <>
-      <ProfilePage slug={slug} />
+      <ProfilePage profile={profile} />
       <JsonLd data={profileJsonLd(member)} />
       <JsonLd data={breadcrumbJsonLd([
         { name: "Home", url: "/" },

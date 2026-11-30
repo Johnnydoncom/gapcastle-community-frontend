@@ -8,10 +8,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { listingPath } from "@/lib/site";
-import type { Listing } from "@/lib/types";
+import type { Category, Listing, NgState } from "@/lib/types";
 
 // Based on gapcastle-lovable/src/routes/give.tsx.
-export function GivePage() {
+export function GivePage({ categories, states }: { categories?: Category[]; states?: NgState[] }) {
   const { userId, loading } = useAuth();
   const [published, setPublished] = useState<{ listing: Listing; message: string } | null>(null);
   const [formKey, setFormKey] = useState(0);
@@ -57,7 +57,7 @@ export function GivePage() {
         <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Give an item for free</h1>
         <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground sm:text-base">Someone could use what you no longer need. Add a few honest details — Gratis Castle handles the handover, and you never meet the receiver.</p>
       </div>
-      <ListingForm key={formKey} onSaved={(listing, message) => setPublished({ listing, message })} />
+      <ListingForm key={formKey} categories={categories} states={states} onSaved={(listing, message) => setPublished({ listing, message })} />
     </div>
   );
 }

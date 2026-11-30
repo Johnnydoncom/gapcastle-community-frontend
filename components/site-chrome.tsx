@@ -31,7 +31,7 @@ import {
   Users,
 } from "lucide-react";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
-import { ActiveHeaderSearch, HeaderSearch } from "@/components/site/header-search";
+import { ActiveHeaderSearch, HeaderSearch, type SearchCategory } from "@/components/site/header-search";
 import { CurrentYear } from "@/components/site/current-year";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -132,7 +132,7 @@ function HeaderIconLink({ href, label, count = 0, children, className }: { href:
   );
 }
 
-export function SiteChrome({ children, categoryNav, hubNote, footerAbout, footerLinks }: { children: ReactNode; categoryNav?: ReactNode; hubNote?: ReactNode; footerAbout?: ReactNode; footerLinks?: ReactNode }) {
+export function SiteChrome({ children, categoryNav, hubNote, footerAbout, footerLinks, searchCategories }: { children: ReactNode; categoryNav?: ReactNode; hubNote?: ReactNode; footerAbout?: ReactNode; footerLinks?: ReactNode; searchCategories?: SearchCategory[] }) {
   const { user, session } = useSession();
   const signOut = useSignOut();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -150,8 +150,8 @@ export function SiteChrome({ children, categoryNav, hubNote, footerAbout, footer
           <Logo compact />
 
           <div className="hidden flex-1 md:block md:max-w-2xl md:px-2 lg:px-4">
-            <Suspense fallback={<HeaderSearch />}>
-              <ActiveHeaderSearch />
+            <Suspense fallback={<HeaderSearch categories={searchCategories} />}>
+              <ActiveHeaderSearch categories={searchCategories} />
             </Suspense>
           </div>
 
