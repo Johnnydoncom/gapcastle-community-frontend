@@ -96,7 +96,6 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
                   <Link href={categoryPath(listing.category.slug)}><Badge variant="secondary">{listing.category.name}</Badge></Link>
                 )}
                 <Badge variant="outline">{CONDITION_LABELS[listing.condition] ?? listing.condition_label}</Badge>
-                {listing.is_demo && <Badge variant="muted">Demo</Badge>}
               </div>
 
               <h1 className="mt-3 text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl">{listing.title}</h1>
