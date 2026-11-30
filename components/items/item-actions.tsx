@@ -137,7 +137,7 @@ export function ItemActions({ listingId, listingSlug, title, place, image, statu
       )}
 
       {/* Phone: native-style sticky action bar */}
-      <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border rounded-t-3xl bg-card/95 shadow-float backdrop-blur sm:hidden">
+      <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border rounded-t-4xl bg-card/95 shadow-float backdrop-blur sm:hidden">
         {canCheckout && (
           <p className="flex items-center justify-center gap-1.5 border-b border-border/60 py-1 text-[11px] font-semibold text-success">
             <ShieldCheck className="size-3.5" /> {NO_HIDDEN_FEE}
