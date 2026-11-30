@@ -53,9 +53,9 @@ export function RegisterForm() {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} className="space-y-2.5">
       <RedirectIfSignedIn />
-      <div className="grid gap-2.5 sm:gap-4 grid-cols-2 sm:grid-cols-3">
+      <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1 space-y-1.5">
           <Label htmlFor="last-name">Surname</Label>
           <AuthInput id="last-name" name="family-name" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Okafor" autoComplete="family-name" autoCapitalize="words" enterKeyHint="next" minLength={2} maxLength={60} required />
