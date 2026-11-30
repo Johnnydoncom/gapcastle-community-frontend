@@ -61,7 +61,7 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
   ].filter((row) => !!row.value);
 
   return (
-    <div className="container-page pb-6 pt-0 sm:pt-5">
+    <div className="container-page pb-24 sm:pb-6 pt-0 sm:pt-5">
       <JsonLd data={itemJsonLd(listing, canonical)} />
 
       <nav aria-label="Breadcrumb" className="mb-4 hidden flex-wrap items-center gap-1 text-sm text-muted-foreground sm:flex">
@@ -190,12 +190,6 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
               ))}
             </dl>
           </section>
-
-          {listing.is_demo && (
-            <p className="text-xs text-muted-foreground">
-              This is demo content shown to illustrate the community. Sign in with your own account to try the checkout.
-            </p>
-          )}
         </div>
       </div>
 
