@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, Heart, PackageCheck, Pencil, Receipt, Share2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { ShareDialog } from "@/components/items/share-dialog";
 import { ReportDialog } from "@/components/report-dialog";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -18,6 +19,9 @@ type Props = {
   listingId: number;
   listingSlug: string;
   title: string;
+  /** General area and first photo, for the share preview. */
+  place?: string;
+  image?: string | null;
   status: Listing["status"];
   isRequestable: boolean;
   isOwner: boolean;
@@ -31,10 +35,11 @@ type Props = {
  * free checkout page (/items/[slug]/request), never in a popup. The first member
  * to check out gets the item; after that it shows as given away.
  */
-export function ItemActions({ listingId, listingSlug, title, status, isRequestable, isOwner, isSaved, viewerRequest }: Props) {
+export function ItemActions({ listingId, listingSlug, title, place, image, status, isRequestable, isOwner, isSaved, viewerRequest }: Props) {
   const router = useRouter();
   const { userId } = useAuth();
   const [saved, setSaved] = useState(isSaved);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const myOrder = viewerRequest && ["accepted", "completed"].includes(viewerRequest.status) ? viewerRequest : null;
   const itemPath = listingPath(listingSlug);
@@ -64,17 +69,17 @@ export function ItemActions({ listingId, listingSlug, title, status, isRequestab
     }
   }
 
-  async function share() {
-    const url = `${window.location.origin}${itemPath}`;
+  /** Phones: the device's own share sheet (it lists every installed app); our panel only if it's missing. */
+  async function shareFromPhone() {
+    if (typeof navigator.share !== "function") {
+      setShareOpen(true);
+      return;
+    }
     try {
-      if (navigator.share) {
-        await navigator.share({ title, text: `Free on Gratis Castle: ${title}`, url });
-      } else {
-        await navigator.clipboard.writeText(url);
-        toast.success("Link copied");
-      }
-    } catch {
-      // The share sheet was dismissed.
+      await navigator.share({ title, text: `Free on Gratis Castle: ${title}`, url: `${window.location.origin}${itemPath}` });
+    } catch (error) {
+      // Dismissing the sheet is fine; anything else falls back to the share panel.
+      if (!(error instanceof DOMException && error.name === "AbortError")) setShareOpen(true);
     }
   }
 
@@ -121,7 +126,7 @@ export function ItemActions({ listingId, listingSlug, title, status, isRequestab
         <Button size="lg" variant="outline" className="h-12 rounded-xl" onClick={toggleSave} aria-pressed={saved} aria-label={saved ? "Remove from saved" : "Save item"}>
           <Heart className={cn("size-5", saved && "fill-destructive text-destructive")} />
         </Button>
-        <Button size="lg" variant="outline" className="h-12 rounded-xl" onClick={share} aria-label="Share">
+        <Button size="lg" variant="outline" className="h-12 rounded-xl" onClick={() => setShareOpen(true)} aria-label="Share" aria-haspopup="dialog" title="Share">
           <Share2 className="size-5" />
         </Button>
       </div>
@@ -142,12 +147,15 @@ export function ItemActions({ listingId, listingSlug, title, status, isRequestab
           <button type="button" onClick={toggleSave} aria-pressed={saved} aria-label={saved ? "Remove from saved" : "Save item"} className="flex size-12 shrink-0 flex-col items-center justify-center rounded-xl text-[10px] font-semibold text-muted-foreground transition active:scale-90">
             <Heart className={cn("size-5", saved && "fill-destructive text-destructive")} /> {saved ? "Saved" : "Save"}
           </button>
-          <button type="button" onClick={share} aria-label="Share" className="flex size-12 shrink-0 flex-col items-center justify-center rounded-xl text-[10px] font-semibold text-muted-foreground transition active:scale-90">
+          <button type="button" onClick={shareFromPhone} aria-label="Share" className="flex size-12 shrink-0 flex-col items-center justify-center rounded-xl text-[10px] font-semibold text-muted-foreground transition active:scale-90">
             <Share2 className="size-5" /> Share
           </button>
           {primary}
         </div>
       </div>
+
+      {/* Desktop/tablet share panel (and the phone fallback when there is no native share sheet). */}
+      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} path={itemPath} title={title} place={place} image={image} />
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <p>

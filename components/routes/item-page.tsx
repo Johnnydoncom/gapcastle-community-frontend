@@ -39,7 +39,10 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
   const images = listing.images ?? [];
   const statusLabel = listing.status === "available" ? null : LISTING_STATUS_LABELS[listing.status] ?? listing.status;
   const canonical = absoluteUrl(listingPath(canonicalSlug));
-  const place = [listing.location, listing.city, listing.state?.name].filter(Boolean).join(", ");
+  // City and state are often the same ("Ikeja, Lagos" not "Ikeja, Lagos, Lagos").
+  const place = [listing.location, listing.city, listing.state?.name]
+    .filter((part, index, parts): part is string => !!part && parts.findIndex((other) => other?.toLowerCase() === part.toLowerCase()) === index)
+    .join(", ");
   const facts = listing.details;
   const isGone = listing.status === "reserved" || listing.status === "given_away";
 
@@ -115,6 +118,8 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
                 listingId={listing.id}
                 listingSlug={canonicalSlug}
                 title={listing.title}
+                place={place}
+                image={images[0]?.url ?? null}
                 status={listing.status}
                 isRequestable={listing.is_requestable}
                 isOwner={listing.is_owner}
