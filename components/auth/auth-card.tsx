@@ -24,7 +24,7 @@ export function AuthCard({
   footer?: ReactNode;
 }) {
   return (
-    <div className="container-page flex min-h-full justify-center pb-10 pt-6 sm:min-h-[calc(100dvh-4rem)] items-center sm:py-10">
+    <div className="container-page flex min-h-full justify-center pb-10 pt-10 sm:min-h-[calc(100dvh-4rem)] items-center sm:py-10">
       <div
         className={cn(
           "w-full sm:rounded-2xl sm:border sm:border-border sm:bg-card sm:p-8 sm:shadow-soft",
