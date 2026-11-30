@@ -61,7 +61,7 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
   ].filter((row) => !!row.value);
 
   return (
-    <div className="container-page pb-28 sm:pb-6 pt-0 sm:pt-5">
+    <div className="container-page pb-28 mb-4 sm:pb-6 pt-0 sm:pt-5">
       <JsonLd data={itemJsonLd(listing, canonical)} />
 
       <nav aria-label="Breadcrumb" className="mb-4 hidden flex-wrap items-center gap-1 text-sm text-muted-foreground sm:flex">
