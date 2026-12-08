@@ -25,14 +25,16 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { AreaPicker, useDeliveryAreas } from "@/components/delivery/area-picker";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/form-fields";
 import { Checkbox } from "@/components/ui/toggles";
 import { useSession } from "@/hooks/use-session";
 import { ApiError, api } from "@/lib/api";
+import { PACKAGE_SIZES } from "@/lib/delivery";
 import { CONDITION_LABELS } from "@/lib/gapcastle";
-import type { Category, HandoverMethod, Listing, NgState } from "@/lib/types";
+import type { Category, DeliveryArea, HandoverMethod, Listing, NgState, PackageSize } from "@/lib/types";
 import { MAX_ORIGINAL_BYTES, MAX_UPLOAD_BYTES, compressImage } from "@/lib/image-compress";
 import { cn } from "@/lib/utils";
 
@@ -110,6 +112,7 @@ export function ListingForm({
     model: initial?.details?.model ?? "",
     colour: initial?.details?.colour ?? "",
     dimensions: initial?.details?.dimensions ?? "",
+    package_size: (initial?.details?.package_size ?? "") as PackageSize | "",
     item_age: initial?.details?.item_age ?? "",
     included_items: initial?.details?.included_items ?? "",
     known_defects: initial?.details?.known_defects ?? "",
@@ -122,6 +125,11 @@ export function ListingForm({
     giver_pickup_times: initial?.handover?.pickup_times ?? "",
     fulfillment_notes: initial?.fulfillment_notes ?? "",
   });
+  const [courierArea, setCourierArea] = useState<DeliveryArea | null>(
+    initial?.handover?.courier_town_id && initial.handover.courier_city_code
+      ? { id: initial.handover.courier_town_id, city_code: initial.handover.courier_city_code, name: initial.handover.courier_town_name ?? "Saved area", city_name: "" }
+      : null,
+  );
   const [descriptionText, setDescriptionText] = useState(initial?.description_text ?? "");
   const [freeConfirmed, setFreeConfirmed] = useState(isEdit);
   const [noTakeBack, setNoTakeBack] = useState(isEdit);
@@ -163,6 +171,7 @@ export function ListingForm({
   const uploading = photos.some((photo) => !photo.path && !photo.error);
   const categoryName = categories?.find((c) => String(c.id) === form.category_id)?.name;
   const isLockedField = (field: string) => locked && !EDITABLE_AFTER_CLAIM.includes(field);
+  const courierAreas = useDeliveryAreas(handover === "dispatch_pickup" && !isLockedField("handover_method") ? Number(form.state_id) || null : null);
 
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -224,6 +233,7 @@ export function ListingForm({
     if (!form.category_id) found.category_id = "Choose a category.";
     if (descriptionText.trim().length < 20) found.description = "Describe the item in a little more detail (at least 20 characters).";
     if (!(Number(form.quantity) >= 1)) found.quantity = "Quantity must be at least 1.";
+    if (!form.package_size && !isLockedField("package_size")) found.package_size = "Choose roughly how big the item is once packed — it sets the delivery price.";
     if (form.condition === "needs_repair" && form.known_defects.trim().length < 3) found.known_defects = "Describe what is damaged or needs repair.";
     if (!form.state_id) found.state_id = "Choose your state.";
     if (!form.lga_id) found.lga_id = "Choose your Local Government Area (LGA).";
@@ -258,6 +268,7 @@ export function ListingForm({
         model: form.model.trim() || null,
         colour: form.colour.trim() || null,
         dimensions: form.dimensions.trim() || null,
+        ...(form.package_size ? { package_size: form.package_size } : {}),
         item_age: form.item_age.trim() || null,
         included_items: form.included_items.trim() || null,
         known_defects: form.known_defects.trim() || null,
@@ -268,6 +279,8 @@ export function ListingForm({
         giver_pickup_address: handover === "dispatch_pickup" ? form.giver_pickup_address.trim() : null,
         giver_pickup_phone: handover === "dispatch_pickup" ? form.giver_pickup_phone.trim() : null,
         giver_pickup_times: handover === "dispatch_pickup" ? form.giver_pickup_times.trim() || null : null,
+        courier_city_code: handover === "dispatch_pickup" && courierArea ? courierArea.city_code : null,
+        courier_town_id: handover === "dispatch_pickup" && courierArea ? courierArea.id : null,
         fulfillment_notes: form.fulfillment_notes.trim() || null,
         photos: photos.filter((p) => p.path).map((p) => p.path),
       };
@@ -402,7 +415,32 @@ export function ListingForm({
           />
         </Section>
 
-        <Section number={4} icon={Store} title="Item details" hint="Optional, but the more you share, the better the match.">
+        <Section number={4} icon={Store} title="Item details" hint="Size is needed to price delivery; the rest is optional, but the more you share, the better the match.">
+          <Field id="package_size" label="How big is it once packed?" error={errors.package_size} hint="Roughly is fine — it sets the delivery price" className="mb-4">
+            <div id="field-package_size" role="radiogroup" aria-label="Packed size" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              {PACKAGE_SIZES.map((size) => {
+                const selected = form.package_size === size.value;
+                return (
+                  <button
+                    key={size.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={isLockedField("package_size")}
+                    onClick={() => { set("package_size", size.value); setErrors((current) => ({ ...current, package_size: undefined })); }}
+                    className={cn(
+                      "rounded-2xl border-2 p-3 text-left transition-[border-color,background-color,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60",
+                      selected ? "border-primary bg-primary-50/60" : errors.package_size ? "border-destructive/50" : "border-border hover:border-primary-200",
+                    )}
+                  >
+                    <span className="block text-sm font-bold">{size.label}</span>
+                    <span className="block text-xs font-semibold text-primary">{size.weight}</span>
+                    <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">{size.examples}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="brand" label="Brand" optional><Input value={form.brand} onChange={(e) => set("brand", e.target.value)} maxLength={80} placeholder="e.g. Samsung" /></Field>
             <Field id="model" label="Model" optional><Input value={form.model} onChange={(e) => set("model", e.target.value)} maxLength={80} placeholder="e.g. Galaxy A12" /></Field>
@@ -463,7 +501,7 @@ export function ListingForm({
               onSelect={() => set("handover_method", "dispatch_pickup")}
               icon={Bike}
               title="Dispatch should pick it up from me"
-              text="Our dispatch rider collects it from you once it's claimed."
+              text="A courier collects it from your address once it's claimed."
             />
           </div>
 
@@ -473,6 +511,11 @@ export function ListingForm({
               <Field id="giver_pickup_address" label="Pickup address" error={errors.giver_pickup_address}>
                 <Textarea id="field-giver_pickup_address" value={form.giver_pickup_address} onChange={(e) => set("giver_pickup_address", e.target.value)} disabled={isLockedField("giver_pickup_address")} rows={2} maxLength={500} placeholder="House number, street, area and a nearby landmark" aria-invalid={!!errors.giver_pickup_address} />
               </Field>
+              {(courierAreas.available || courierArea) && (
+                <Field id="courier_town_id" label="Pickup area" optional error={errors.courier_town_id} hint="Closest area to your address">
+                  <AreaPicker id="field-courier_town_id" areas={courierAreas.areas} loading={courierAreas.loading} value={courierArea} onChange={setCourierArea} placeholder="Search your area, e.g. Ikeja" />
+                </Field>
+              )}
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field id="giver_pickup_phone" label="Phone for the rider" error={errors.giver_pickup_phone}>
                   <Input id="field-giver_pickup_phone" type="tel" inputMode="tel" value={form.giver_pickup_phone} onChange={(e) => set("giver_pickup_phone", e.target.value)} disabled={isLockedField("giver_pickup_phone")} placeholder="0803 123 4567" aria-invalid={!!errors.giver_pickup_phone} />

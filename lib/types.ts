@@ -50,6 +50,8 @@ export type Listing = {
     quantity: number;
     colour: string | null;
     dimensions: string | null;
+    package_size?: PackageSize | null;
+    package_size_label?: string | null;
     item_age: string | null;
     included_items: string | null;
     known_defects: string | null;
@@ -61,7 +63,16 @@ export type Listing = {
   distance_km?: number;
   handover_method: HandoverMethod | null;
   /** Private: only the giver and Gratis Castle staff receive this. */
-  handover?: { method: HandoverMethod | null; method_label: string | null; pickup_address: string | null; pickup_phone: string | null; pickup_times: string | null };
+  handover?: {
+    method: HandoverMethod | null;
+    method_label: string | null;
+    pickup_address: string | null;
+    pickup_phone: string | null;
+    pickup_times: string | null;
+    courier_city_code?: string | null;
+    courier_town_id?: number | null;
+    courier_town_name?: string | null;
+  };
   /** Owner only: true once claimed — the item can no longer be withdrawn. */
   is_locked?: boolean;
   /** Always true — Gratis Castle items are never sold. */
@@ -104,6 +115,10 @@ export type PickupLocation = {
   longitude: number | null;
   is_active: boolean;
   sort_order: number;
+  /** The courier (Redspeed) area this hub ships from. */
+  redspeed_city_code?: string | null;
+  redspeed_town_id?: number | null;
+  redspeed_town_name?: string | null;
   requests_count?: number;
   state?: StateSummary;
 };
@@ -116,6 +131,51 @@ export type NgState = StateSummary & {
   pickup_enabled: boolean;
   pickup_available: boolean;
   pickup_locations: PickupLocation[];
+};
+
+/** How big an item is once packed — the courier prices delivery by weight. */
+export type PackageSize = "small" | "medium" | "large" | "xlarge";
+
+/** A courier delivery area (a Redspeed town) inside a state. */
+export type DeliveryArea = { id: number; name: string; city_code: string; city_name: string };
+
+export type DeliveryQuote = {
+  fee: number;
+  vat: number;
+  total: number;
+  currency: "NGN";
+  area: string;
+  package_size: PackageSize;
+  package_size_label: string;
+  ships_from: string;
+  courier: string;
+};
+
+export type DeliveryPaymentStatus = "unpaid" | "claimed" | "paid";
+
+export type ShipmentEvent = { label: string; location: string | null; at: string | null };
+
+/** Courier delivery details of an order — receiver and staff only. */
+export type OrderDelivery = {
+  courier: string;
+  area: string | null;
+  ships_from: "hub" | "giver" | null;
+  package_size: PackageSize | null;
+  package_size_label: string | null;
+  quote: { fee: number; vat: number; total: number; quoted_at: string | null } | null;
+  payment: {
+    status: DeliveryPaymentStatus;
+    label: string;
+    reference: string;
+    payer: string | null;
+    claimed_at: string | null;
+    confirmed_at: string | null;
+    note: string | null;
+    bank: { bank_name: string; account_name: string; account_number: string; instructions: string; ready: boolean } | null;
+  };
+  shipment: { waybill: string | null; booked_at: string | null; status: string | null; events: ShipmentEvent[]; synced_at: string | null; delivered_at: string | null } | null;
+  can_mark_paid: boolean;
+  can_refresh_tracking: boolean;
 };
 
 export type TimelineStep = { key: string; label: string; done: boolean; current: boolean };
@@ -150,6 +210,8 @@ export type ItemRequest = {
   introduction: string | null;
   preferred_arrangement: string | null;
   totals: OrderCharges;
+  /** Courier quote, payment and tracking — receiver and staff only, delivery orders only. */
+  delivery?: OrderDelivery;
   state?: StateSummary | null;
   pickup_location?: PickupLocation | null;
   /** Only present for the receiver and Gratis Castle staff — never the giver. */
@@ -160,6 +222,7 @@ export type ItemRequest = {
     alt_phone: string | null;
     delivery_address: string | null;
     delivery_city: string | null;
+    delivery_area?: string | null;
     delivery_landmark: string | null;
     delivery_notes: string | null;
   };

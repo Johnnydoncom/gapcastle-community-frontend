@@ -54,6 +54,7 @@ export async function ItemPage({ listing, related: relatedListings }: { listing:
     { icon: Package, label: "Model", value: facts?.model },
     { icon: Palette, label: "Colour", value: facts?.colour },
     { icon: Ruler, label: "Size / dimensions", value: facts?.dimensions },
+    { icon: Package, label: "Packed size", value: facts?.package_size_label },
     { icon: Timer, label: "Approximate age", value: facts?.item_age },
     { icon: PackageCheck, label: "What's included", value: facts?.included_items },
     { icon: MapPin, label: "General area", value: place },

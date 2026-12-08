@@ -2,15 +2,17 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, Check, CheckCircle2, Clock, Info, Loader2, Lock, MapPin, Package, Phone, Receipt, ShieldAlert, ShieldCheck, Truck } from "lucide-react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft, Banknote, Check, CheckCircle2, Clock, Info, Loader2, Lock, MapPin, Package, Phone, Receipt, ShieldAlert, ShieldCheck, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/form-fields";
 import { Checkbox } from "@/components/ui/toggles";
+import { AreaPicker, useDeliveryAreas } from "@/components/delivery/area-picker";
 import { ApiError, api } from "@/lib/api";
+import { naira } from "@/lib/delivery";
 import { NO_HIDDEN_FEE, SAFETY_NOTICE } from "@/lib/content";
-import type { ItemRequest, NgState } from "@/lib/types";
+import type { DeliveryArea, DeliveryQuote, ItemRequest, NgState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Summary = {
@@ -34,6 +36,7 @@ type Defaults = {
 };
 
 type Method = "pickup" | "delivery";
+type QuoteState = { status: "idle" | "loading" | "unavailable" } | { status: "ready"; quote: DeliveryQuote };
 type Errors = Record<string, string | undefined>;
 
 const PHONE_PATTERN = /^(\+?234|0)[789][01]\d{8}$/;
@@ -42,8 +45,9 @@ const normalisePhone = (value: string) => value.replace(/[\s\-().]/g, "");
 /**
  * The checkout. Works like a normal e-commerce checkout — contact details, pickup or
  * delivery, review and agree. The item is always ₦0 and so is collection from a hub.
- * Delivery is paid by the receiver: Gratis Castle quotes the fee on the order before
- * dispatch, so nothing is paid here, but the receiver must agree to cover it.
+ * Delivery is paid by the receiver: they pick their delivery area and see the courier's
+ * (Redspeed) live price here. Nothing is paid at checkout — the receiver transfers the
+ * fee from their order page, and the courier is booked once it arrives.
  * There is no approval step: placing the order claims the item. Nigeria only;
  * pickup is offered at Gratis Castle hubs in the member's state.
  */
@@ -59,6 +63,8 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
   const [hubId, setHubId] = useState<number | null>(initialState?.pickup_available ? initialState.pickup_locations[0]?.id ?? null : null);
   const [contact, setContact] = useState({ name: defaults.name, email: defaults.email, phone: defaults.phone, altPhone: "" });
   const [address, setAddress] = useState({ street: "", city: "", landmark: "", notes: "" });
+  const [area, setArea] = useState<DeliveryArea | null>(null);
+  const [quote, setQuote] = useState<QuoteState>({ status: "idle" });
   const [bestTime, setBestTime] = useState("");
   const [message, setMessage] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -72,6 +78,36 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
   const hubs = state?.pickup_available ? state.pickup_locations : [];
   const hub = hubs.find((item) => item.id === hubId) ?? null;
   const remaining = Math.max(0, defaults.monthlyLimit - defaults.claimsThisMonth);
+  const isDelivery = method === "delivery";
+  const deliveryAreas = useDeliveryAreas(isDelivery ? stateId : null);
+  const useAreaPicker = deliveryAreas.available;
+  const liveQuote = quote.status === "ready" ? quote.quote : null;
+
+  // Price delivery as soon as an area is chosen (cached on the server, so this is cheap).
+  // Only the newest request may set the price, so a slow earlier answer never wins.
+  const quoteRequest = useRef(0);
+  function priceArea(next: DeliveryArea | null) {
+    const ticket = ++quoteRequest.current;
+    if (!next || !stateId) {
+      setQuote({ status: "idle" });
+      return;
+    }
+    setQuote({ status: "loading" });
+    api
+      .get<{ available: boolean; data?: DeliveryQuote }>(`listings/${listing.id}/delivery-quote`, { state_id: stateId, city_code: next.city_code, town_id: next.id })
+      .then((response) => {
+        if (ticket === quoteRequest.current) setQuote(response.available && response.data ? { status: "ready", quote: response.data } : { status: "unavailable" });
+      })
+      .catch(() => {
+        if (ticket === quoteRequest.current) setQuote({ status: "unavailable" });
+      });
+  }
+
+  function chooseArea(next: DeliveryArea | null) {
+    setArea(next);
+    priceArea(next);
+    clearError("delivery_town_id", "delivery_city");
+  }
 
   function clearError(...keys: string[]) {
     setErrors((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, undefined])) }));
@@ -82,7 +118,10 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
     setStateId(next?.id ?? null);
     setMethod(next ? (next.pickup_available ? "pickup" : "delivery") : null);
     setHubId(next?.pickup_available ? next.pickup_locations[0]?.id ?? null : null);
-    clearError("state_id", "fulfillment_method", "pickup_location_id");
+    setArea(null);
+    quoteRequest.current++;
+    setQuote({ status: "idle" });
+    clearError("state_id", "fulfillment_method", "pickup_location_id", "delivery_town_id");
   }
 
   function validate(): Errors {
@@ -95,7 +134,8 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
     if (!method) found.fulfillment_method = "Please choose pickup or delivery.";
     if (method === "pickup" && !hubId) found.pickup_location_id = "Please choose a pickup hub.";
     if (method === "delivery" && address.street.trim().length < 10) found.delivery_address = "Please add your full delivery address (house number, street and area).";
-    if (method === "delivery" && address.city.trim().length < 2) found.delivery_city = "Please add your city or LGA.";
+    if (method === "delivery" && useAreaPicker && !area) found.delivery_town_id = "Please choose your delivery area so we can price delivery.";
+    if (method === "delivery" && !useAreaPicker && address.city.trim().length < 2) found.delivery_city = "Please add your city or LGA.";
     if (method === "delivery" && !deliveryFeeAccepted) found.delivery_fee_accepted = "Please confirm you'll pay the delivery cost, or choose free pickup at a hub.";
     if (!safetyAcknowledged) found.safety_acknowledged = "Please read and acknowledge the safety notice.";
     if (!termsAccepted) found.terms_accepted = "Please accept the terms to place your order.";
@@ -123,7 +163,10 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
         fulfillment_method: method,
         pickup_location_id: method === "pickup" ? hubId : null,
         delivery_address: method === "delivery" ? address.street.trim() : null,
-        delivery_city: method === "delivery" ? address.city.trim() : null,
+        delivery_city: method === "delivery" ? (area ? area.name : address.city.trim()) : null,
+        delivery_city_code: method === "delivery" && area ? area.city_code : null,
+        delivery_town_id: method === "delivery" && area ? area.id : null,
+        expected_delivery_fee: method === "delivery" && liveQuote ? liveQuote.total : null,
         delivery_landmark: method === "delivery" ? address.landmark.trim() || null : null,
         delivery_notes: method === "delivery" ? address.notes.trim() || null : null,
         preferred_arrangement: bestTime.trim() || null,
@@ -135,7 +178,12 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
       setOrder(response.data);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
-      if (err instanceof ApiError && Object.keys(err.errors).length) {
+      if (err instanceof ApiError && err.status === 409 && isDelivery && area) {
+        // The courier's price went up since it was shown: show the new price and let them decide.
+        toast.error(err.message);
+        priceArea(area);
+        document.getElementById("field-delivery_town_id")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (err instanceof ApiError && Object.keys(err.errors).length) {
         setErrors(Object.fromEntries(Object.entries(err.errors).map(([key, messages]) => [key, messages[0]])));
         toast.error("Please check the highlighted fields");
       } else {
@@ -150,10 +198,10 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
     return <OrderConfirmation listing={listing} order={order} hubName={hub ? `${hub.name}, ${hub.area}` : null} />;
   }
 
-  const collectionLabel = method === "pickup" ? (hub ? `${hub.name}, ${hub.area}` : "Pickup hub") : method === "delivery" ? "Delivery (paid by you)" : "Not chosen yet";
-  const isDelivery = method === "delivery";
+  const collectionLabel = method === "pickup" ? (hub ? `${hub.name}, ${hub.area}` : "Pickup hub") : method === "delivery" ? (area ? `Delivery to ${area.name}` : "Delivery (paid by you)") : "Not chosen yet";
   const contactDone = contact.name.trim().length >= 3 && PHONE_PATTERN.test(normalisePhone(contact.phone)) && /^\S+@\S+\.\S+$/.test(contact.email);
-  const collectionDone = !!method && (method === "delivery" ? address.street.trim().length >= 10 && address.city.trim().length >= 2 : !!hubId);
+  const collectionDone = !!method && (method === "delivery" ? address.street.trim().length >= 10 && (useAreaPicker ? !!area : address.city.trim().length >= 2) : !!hubId);
+  const deliveryValue = liveQuote ? naira(liveQuote.total) : quote.status === "loading" ? "Pricing…" : "Paid by you";
 
   return (
     <form onSubmit={submit} noValidate className="container-page pb-36 pt-4 sm:pb-12 sm:pt-6">
@@ -223,7 +271,7 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
                 title="Deliver to me"
                 badge="You pay"
                 badgeTone="paid"
-                text="Delivered to your address anywhere in Nigeria. You pay the delivery cost — we confirm the fee before dispatch."
+                text="Delivered to your door anywhere in Nigeria by Redspeed courier. See the exact price before you order."
               />
             </div>
             <FieldError message={errors.fulfillment_method} />
@@ -258,18 +306,29 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
                     There&apos;s no Gratis Castle pickup hub in {state.name} yet, so we&apos;ll deliver to you. You pay the delivery cost.
                   </p>
                 )}
-                <p className="flex gap-2 rounded-xl border border-brand-yellow-300 bg-highlight-soft px-3.5 py-3 text-xs text-highlight-soft-foreground">
-                  <Truck className="mt-0.5 size-4 shrink-0" />
-                  <span><strong>Delivery is paid by you.</strong> The fee depends on the item&apos;s size and how far it travels. We&apos;ll show the exact amount on your order page and notify you before dispatch — only ever pay that amount.</span>
-                </p>
+                {useAreaPicker ? (
+                  <Field id="delivery_town_id" label="Delivery area" error={errors.delivery_town_id}>
+                    <AreaPicker id="field-delivery_town_id" areas={deliveryAreas.areas} loading={deliveryAreas.loading} value={area} onChange={chooseArea} invalid={!!errors.delivery_town_id} />
+                  </Field>
+                ) : (
+                  <p className="flex gap-2 rounded-xl bg-muted px-3.5 py-3 text-xs text-muted-foreground">
+                    <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+                    We can&apos;t load delivery areas right now. Type your city below and we&apos;ll send your delivery fee shortly after you order.
+                  </p>
+                )}
+
+                {isDelivery && area && <DeliveryQuoteCard state={quote} />}
+
                 <Field id="delivery_address" label="Delivery address" error={errors.delivery_address}>
                   <Textarea id="field-delivery_address" value={address.street} onChange={(e) => { setAddress({ ...address, street: e.target.value }); clearError("delivery_address"); }} rows={2} maxLength={500} autoComplete="street-address" placeholder="House number, street and area" aria-invalid={!!errors.delivery_address} className="text-base sm:text-sm" />
                 </Field>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field id="delivery_city" label="City / LGA" error={errors.delivery_city}>
-                    <Input id="field-delivery_city" value={address.city} onChange={(e) => { setAddress({ ...address, city: e.target.value }); clearError("delivery_city"); }} maxLength={120} autoComplete="address-level2" placeholder="e.g. Port Harcourt" aria-invalid={!!errors.delivery_city} className="h-12 text-base sm:text-sm" />
-                  </Field>
-                  <Field id="delivery_landmark" label="Nearest landmark" optional>
+                  {!useAreaPicker && (
+                    <Field id="delivery_city" label="City / LGA" error={errors.delivery_city}>
+                      <Input id="field-delivery_city" value={address.city} onChange={(e) => { setAddress({ ...address, city: e.target.value }); clearError("delivery_city"); }} maxLength={120} autoComplete="address-level2" placeholder="e.g. Port Harcourt" aria-invalid={!!errors.delivery_city} className="h-12 text-base sm:text-sm" />
+                    </Field>
+                  )}
+                  <Field id="delivery_landmark" label="Nearest landmark" optional className={useAreaPicker ? "sm:col-span-2" : undefined}>
                     <Input id="field-delivery_landmark" value={address.landmark} onChange={(e) => setAddress({ ...address, landmark: e.target.value })} maxLength={160} placeholder="e.g. Opposite the First Bank" className="h-12 text-base sm:text-sm" />
                   </Field>
                 </div>
@@ -295,7 +354,8 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
             <div className="space-y-3">
               {isDelivery && (
                 <Agreement id="field-delivery_fee_accepted" checked={deliveryFeeAccepted} onChange={(value) => { setDeliveryFeeAccepted(value); clearError("delivery_fee_accepted"); }} error={errors.delivery_fee_accepted}>
-                  I understand that Gratis Castle does not cover delivery. <strong className="text-foreground">I will pay the delivery cost</strong> shown on my order page before dispatch. The item itself is free.
+                  I understand that Gratis Castle does not cover delivery.{" "}
+                  <strong className="text-foreground">I will pay the {liveQuote ? `${naira(liveQuote.total)} ` : ""}delivery fee</strong> by bank transfer from my order page before the courier is booked. The item itself is free.
                 </Agreement>
               )}
               {!defaults.safetyAcknowledged && <SafetyNotice />}
@@ -319,15 +379,19 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
             <ItemSummary listing={listing} plain className="mt-3" />
             <dl className="mt-5 space-y-2.5 border-t border-border pt-4 text-sm">
               <Row label="Item" value="₦0" />
-              {isDelivery ? <Row label="Delivery" value="Paid by you" /> : <Row label="Hub pickup" value="Free" />}
+              {isDelivery ? <Row label="Delivery" value={deliveryValue} /> : <Row label="Hub pickup" value="Free" />}
               <Row label="Collection" value={collectionLabel} muted />
               <Row label="State" value={state?.name ?? "—"} muted />
             </dl>
             <div className="mt-4 flex items-center justify-between rounded-2xl bg-highlight-soft px-4 py-3 text-highlight-soft-foreground">
-              <span className="text-sm font-semibold">{isDelivery ? "Due today" : "Total"}</span>
+              <span className="text-sm font-semibold">{isDelivery ? "Pay now" : "Total"}</span>
               <span className="text-2xl font-extrabold">₦0</span>
             </div>
-            {isDelivery && <p className="mt-2 text-xs text-muted-foreground">+ delivery fee, paid by you. We confirm the exact amount on your order before dispatch.</p>}
+            {isDelivery && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {liveQuote ? `Then ${naira(liveQuote.total)} delivery, paid by bank transfer from your order page.` : "Then the delivery fee, paid by bank transfer from your order page."}
+              </p>
+            )}
             <Button type="submit" size="lg" className="mt-4 h-13 w-full rounded-xl text-base" disabled={busy}>
               {busy ? <Loader2 className="size-5 animate-spin" /> : <Receipt className="size-4" />} {busy ? "Placing order…" : isDelivery ? "Place order" : "Place free order"}
             </Button>
@@ -340,8 +404,8 @@ export function RequestCheckout({ listing, states, defaults }: { listing: Summar
       <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 shadow-float backdrop-blur lg:hidden">
         <div className="container-page flex items-center gap-3 py-2.5">
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="text-lg font-extrabold text-primary">{isDelivery ? "₦0 + delivery" : "Total ₦0"}</p>
-            <p className="truncate text-xs text-muted-foreground">{isDelivery ? "Delivery fee paid by you, confirmed before dispatch" : `${collectionLabel} · ${NO_HIDDEN_FEE}`}</p>
+            <p className="text-lg font-extrabold text-primary">{isDelivery ? (liveQuote ? `₦0 + ${naira(liveQuote.total)}` : "₦0 + delivery") : "Total ₦0"}</p>
+            <p className="truncate text-xs text-muted-foreground">{isDelivery ? (liveQuote ? `Delivery to ${liveQuote.area}, paid by transfer after you order` : "Choose your area to see the delivery fee") : `${collectionLabel} · ${NO_HIDDEN_FEE}`}</p>
           </div>
           <Button type="submit" size="lg" className="h-12 rounded-xl px-5 text-base" disabled={busy}>
             {busy ? <Loader2 className="size-5 animate-spin" /> : <Receipt className="size-4" />} {busy ? "Placing…" : "Place order"}
@@ -428,6 +492,45 @@ function MethodCard({ selected, disabled, onSelect, icon: Icon, title, badge, ba
   );
 }
 
+function DeliveryQuoteCard({ state }: { state: QuoteState }) {
+  if (state.status === "loading") {
+    return (
+      <div className="flex items-center gap-2.5 rounded-2xl border border-border bg-muted/40 px-4 py-3.5 text-sm text-muted-foreground" aria-live="polite">
+        <Loader2 className="size-4 animate-spin text-primary" /> Getting the courier&apos;s price…
+      </div>
+    );
+  }
+
+  if (state.status !== "ready") {
+    return (
+      <p className="flex gap-2 rounded-xl bg-muted px-3.5 py-3 text-xs text-muted-foreground" aria-live="polite">
+        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+        We couldn&apos;t get a live price just now. You can still place your order — we&apos;ll send your delivery fee before anything is due.
+      </p>
+    );
+  }
+
+  const { quote } = state;
+  return (
+    <div className="rounded-2xl border border-primary-200 bg-primary-50/50 p-4" aria-live="polite">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-sm font-bold"><Truck className="size-4 text-primary" /> Delivery to {quote.area}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">By {quote.courier} · {quote.package_size_label} · ships from {quote.ships_from}</p>
+        </div>
+        <p className="shrink-0 text-right">
+          <span className="block text-xl font-extrabold text-primary">{naira(quote.total)}</span>
+          <span className="block text-[11px] text-muted-foreground">incl. {naira(quote.vat)} VAT</span>
+        </p>
+      </div>
+      <p className="mt-3 flex gap-2 border-t border-primary-100 pt-3 text-xs text-muted-foreground">
+        <Banknote className="mt-0.5 size-4 shrink-0 text-primary" />
+        <span>Nothing to pay now. After you order, transfer this exact amount to Gratis Castle from your order page — we book the courier once it arrives.</span>
+      </p>
+    </div>
+  );
+}
+
 function RadioDot({ checked }: { checked: boolean }) {
   return (
     <span aria-hidden="true" className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors", checked ? "border-primary" : "border-input")}>
@@ -467,12 +570,20 @@ function FieldError({ message }: { message?: string }) {
 
 function OrderConfirmation({ listing, order, hubName }: { listing: Summary; order: ItemRequest; hubName: string | null }) {
   const isPickup = order.fulfillment_method === "pickup";
-  const next = [
-    { title: "Order confirmed", text: `${listing.giverName} has been told the item is yours.`, done: true },
-    { title: "Giver hands it to Gratis Castle", text: "They drop it at our hub, or our dispatch rider collects it.", done: false },
-    { title: isPickup ? "Ready for collection" : "Out for delivery", text: isPickup ? `We'll tell you when it's waiting at ${hubName ?? "your hub"}. Bring a valid ID.` : "We confirm your delivery fee on your order page, then deliver to your address. You pay the delivery cost.", done: false },
-    { title: "Confirm you received it", text: "Tap “I've received it” in your orders to complete the handover.", done: false },
-  ];
+  const fee = order.delivery?.quote?.total ?? null;
+  const next = isPickup
+    ? [
+        { title: "Order confirmed", text: `${listing.giverName} has been told the item is yours.`, done: true },
+        { title: "Giver hands it to Gratis Castle", text: "They drop it at our hub, or our dispatch rider collects it.", done: false },
+        { title: "Ready for collection", text: `We'll tell you when it's waiting at ${hubName ?? "your hub"}. Bring a valid ID.`, done: false },
+        { title: "Confirm you received it", text: "Tap “I've received it” in your orders to complete the handover.", done: false },
+      ]
+    : [
+        { title: "Order confirmed", text: `${listing.giverName} has been told the item is yours.`, done: true },
+        { title: "Pay the delivery fee", text: fee !== null ? `Transfer ${naira(fee)} to Gratis Castle from your order page, then tap “I've made the transfer”.` : "We'll send your delivery fee shortly. Pay it by bank transfer from your order page.", done: false },
+        { title: "We book the courier", text: "Once your payment is confirmed, Redspeed collects the item and you get a tracking number.", done: false },
+        { title: "Confirm you received it", text: "Tap “I've received it” in your orders when it arrives.", done: false },
+      ];
 
   return (
     <div className="container-page flex justify-center py-8 sm:py-14">
@@ -485,7 +596,7 @@ function OrderConfirmation({ listing, order, hubName }: { listing: Summary; orde
 
         <div className="mt-6 rounded-2xl border border-border bg-card p-4 text-left text-sm">
           <div className="flex justify-between"><span className="text-muted-foreground">Item</span><span className="font-semibold">₦0</span></div>
-          <div className="mt-1.5 flex justify-between gap-4"><span className="text-muted-foreground">{isPickup ? "Hub pickup" : "Delivery"}</span><span className="text-right font-semibold">{isPickup ? "Free" : "Paid by you — fee confirmed before dispatch"}</span></div>
+          <div className="mt-1.5 flex justify-between gap-4"><span className="text-muted-foreground">{isPickup ? "Hub pickup" : "Delivery"}</span><span className="text-right font-semibold">{isPickup ? "Free" : fee !== null ? `${naira(fee)} — pay by transfer` : "Fee coming shortly"}</span></div>
           <div className="mt-2 flex justify-between border-t border-border pt-2 font-extrabold"><span>Paid today</span><span>₦0</span></div>
         </div>
 
@@ -503,7 +614,7 @@ function OrderConfirmation({ listing, order, hubName }: { listing: Summary; orde
         <p className="mt-5 flex items-center justify-center gap-1.5 text-sm font-semibold text-success"><ShieldCheck className="size-4" /> {isPickup ? `${NO_HIDDEN_FEE} Never pay anyone.` : "Only pay the delivery fee shown on your order — never pay for the item."}</p>
 
         <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
-          <Button asChild size="lg"><Link href={`/account/requests?order=${order.id}`}><Receipt className="size-4" /> Track my order</Link></Button>
+          <Button asChild size="lg"><Link href={`/account/requests?order=${order.id}`}>{isPickup || fee === null ? <><Receipt className="size-4" /> Track my order</> : <><Banknote className="size-4" /> Pay delivery fee</>}</Link></Button>
           <Button asChild size="lg" variant="outline"><Link href="/explore">Keep exploring</Link></Button>
         </div>
       </div>

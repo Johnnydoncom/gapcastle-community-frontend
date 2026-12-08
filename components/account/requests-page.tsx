@@ -8,6 +8,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Clock, Loader2, MapPin, MessageCircle, Package, PackageCheck, PackageSearch, Phone, ShieldCheck, Star, Truck, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeading } from "@/components/account/account-shell";
+import { DeliveryPanel } from "@/components/account/delivery-panel";
 import { OrderTimeline } from "@/components/account/order-timeline";
 import { RequestStatusBadge } from "@/components/account/status-badges";
 import { Button } from "@/components/ui/button";
@@ -112,7 +113,7 @@ export function MyRequestsPage() {
       ) : (
         <div className="space-y-4">
           {visible.map((order) => (
-            <OrderCard key={order.id} order={order} highlighted={order.id === focusId} busy={busy} onAct={act} onReviewed={refresh} />
+            <OrderCard key={order.id} order={order} highlighted={order.id === focusId} busy={busy} onAct={act} onReviewed={refresh} onChanged={refresh} />
           ))}
         </div>
       )}
@@ -129,12 +130,13 @@ function Stat({ label, value, highlight = false }: { label: string; value: numbe
   );
 }
 
-function OrderCard({ order, highlighted, busy, onAct, onReviewed }: {
+function OrderCard({ order, highlighted, busy, onAct, onReviewed, onChanged }: {
   order: ItemRequest;
   highlighted: boolean;
   busy: string | null;
   onAct: (order: ItemRequest, path: "cancel" | "receive", success: string, confirmText: string) => void;
   onReviewed: () => void;
+  onChanged: () => void;
 }) {
   const listing = order.listing;
   const isPickup = order.fulfillment_method === "pickup";
@@ -187,23 +189,12 @@ function OrderCard({ order, highlighted, busy, onAct, onReviewed }: {
                 </>
               ) : (
                 <p className="text-muted-foreground">
-                  {[recipient?.delivery_address, recipient?.delivery_city, order.state?.name].filter(Boolean).join(", ")}
+                  {[recipient?.delivery_address, recipient?.delivery_area ?? recipient?.delivery_city, order.state?.name].filter(Boolean).join(", ")}
                   {recipient?.delivery_landmark ? ` (near ${recipient.delivery_landmark})` : ""}
                 </p>
               )}
-              {!isPickup && (
-                <div className="mt-2 rounded-xl border border-brand-yellow-300 bg-highlight-soft px-3 py-2 text-xs text-highlight-soft-foreground">
-                  {deliveryFee !== null ? (
-                    <>
-                      <p><strong>Delivery fee: {formatNaira(deliveryFee)}</strong> — paid by you.</p>
-                      {order.totals.delivery_fee_note && <p className="mt-0.5 opacity-90">{order.totals.delivery_fee_note}</p>}
-                      <p className="mt-0.5 opacity-90">Never pay more than this, and never pay for the item itself.</p>
-                    </>
-                  ) : (
-                    <p><strong>Delivery fee: to be confirmed.</strong> You pay the delivery cost — we&apos;ll show the exact amount here and notify you before dispatch.</p>
-                  )}
-                </div>
-              )}
+              {!isPickup && order.delivery && <DeliveryPanel order={order} onChanged={onChanged} />}
+              {!isPickup && order.totals.delivery_fee_note && <p className="mt-2 text-xs text-muted-foreground"><strong className="text-foreground">Note from the team:</strong> {order.totals.delivery_fee_note}</p>}
             </div>
           </div>
           {recipient && (

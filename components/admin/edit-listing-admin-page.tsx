@@ -9,6 +9,7 @@ import { ArrowLeft, CalendarDays, Check, Eye, Package, RotateCcw, Save, Trash2, 
 import { toast } from "sonner";
 import { useAllStates } from "@/components/admin/geography-admin";
 import { Field, PageHeader, Panel, Pill, STATUS_TONE, errorMessage, fieldErrors, humanize, useConfirm } from "@/components/admin/ui";
+import { AreaPicker, useDeliveryAreas } from "@/components/delivery/area-picker";
 import { RichTextEditor } from "@/components/editor/rich-text-editor";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/form-fields";
@@ -16,6 +17,8 @@ import { useSession } from "@/hooks/use-session";
 import { api } from "@/lib/api";
 import { CONDITION_LABELS, timeAgo } from "@/lib/gapcastle";
 import { listingPath, profilePath } from "@/lib/site";
+import { PACKAGE_SIZES } from "@/lib/delivery";
+import type { PackageSize } from "@/lib/types";
 
 type AdminListing = {
   id: number; slug: string; title: string; description: string; condition: string; location: string; city: string | null;
@@ -23,6 +26,7 @@ type AdminListing = {
   brand: string | null; model: string | null; quantity: number | null; colour: string | null; dimensions: string | null; item_age: string | null;
   included_items: string | null; known_defects: string | null; handover_method: "hub_dropoff" | "dispatch_pickup" | null;
   giver_pickup_address: string | null; giver_pickup_phone: string | null; giver_pickup_times: string | null; fulfillment_notes: string | null;
+  package_size: PackageSize | null; courier_city_code: string | null; courier_town_id: number | null; courier_town_name: string | null;
   status: string; moderation_status: string; is_demo: boolean;
   category: { id: number; name: string } | null; giver: { id: number; name: string; slug: string; email?: string } | null;
   images: Array<{ id: number; url: string }> | null; image: string | null; requests_count: number; created_at: string; deleted_at: string | null;
@@ -161,7 +165,7 @@ export function AdminEditListingPage({ listingId }: { listingId: string }) {
 type FormState = Record<
   "title" | "description" | "category_id" | "condition" | "brand" | "model" | "quantity" | "colour" | "dimensions" | "item_age" | "included_items" |
   "known_defects" | "state_id" | "lga_id" | "location" | "city" | "handover_method" | "giver_pickup_address" | "giver_pickup_phone" |
-  "giver_pickup_times" | "fulfillment_notes" | "status" | "moderation_status",
+  "giver_pickup_times" | "fulfillment_notes" | "status" | "moderation_status" | "package_size",
   string
 >;
 
@@ -200,7 +204,16 @@ function ListingEditForm({ listing, categories, isAdmin, isDeleted, images, onDe
     fulfillment_notes: listing.fulfillment_notes ?? "",
     status: listing.status,
     moderation_status: listing.moderation_status,
+    package_size: listing.package_size ?? "",
   }));
+  const [courierArea, setCourierArea] = useState<{ city_code: string; id: number } | null>(
+    listing.courier_city_code && listing.courier_town_id ? { city_code: listing.courier_city_code, id: listing.courier_town_id } : null,
+  );
+  const courierChanged = (courierArea?.city_code ?? null) !== listing.courier_city_code || (courierArea?.id ?? null) !== listing.courier_town_id;
+  const { areas: courierAreas, loading: loadingCourierAreas, available: courierAvailable } = useDeliveryAreas(
+    form.handover_method === "dispatch_pickup" && form.state_id ? Number(form.state_id) : null,
+  );
+  const courierValue = courierAreas.find((area) => area.city_code === courierArea?.city_code && area.id === courierArea?.id) ?? null;
 
   const { data: states = [] } = useAllStates();
   const { data: lgas, isFetching: loadingLgas } = useQuery({
@@ -235,6 +248,8 @@ function ListingEditForm({ listing, categories, isAdmin, isDeleted, images, onDe
         fulfillment_notes: orNull(form.fulfillment_notes),
         status: form.status,
         moderation_status: form.moderation_status,
+        package_size: form.package_size || null,
+        ...(courierChanged ? { courier_city_code: courierArea?.city_code ?? null, courier_town_id: courierArea?.id ?? null } : {}),
       });
       toast.success("Listing saved.");
       onSaved();
@@ -281,6 +296,12 @@ function ListingEditForm({ listing, categories, isAdmin, isDeleted, images, onDe
             <Field label="Colour" error={errors.colour}><Input value={form.colour} onChange={set("colour")} maxLength={40} /></Field>
             <Field label="Size / dimensions" error={errors.dimensions}><Input value={form.dimensions} onChange={set("dimensions")} maxLength={120} /></Field>
             <Field label="Age" error={errors.item_age}><Input value={form.item_age} onChange={set("item_age")} maxLength={60} placeholder="e.g. 2 years" /></Field>
+            <Field label="Packed size" hint="Sets the courier weight band used to price delivery." error={errors.package_size}>
+              <Select value={form.package_size} onChange={set("package_size")}>
+                <option value="">Not set (priced as Medium)</option>
+                {PACKAGE_SIZES.map((size) => <option key={size.value} value={size.value}>{size.label} · {size.weight.toLowerCase()}</option>)}
+              </Select>
+            </Field>
           </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <Field label="What's included" error={errors.included_items}><Textarea value={form.included_items} onChange={set("included_items")} rows={3} maxLength={1000} /></Field>
@@ -322,6 +343,25 @@ function ListingEditForm({ listing, categories, isAdmin, isDeleted, images, onDe
             </Field>
             <Field label="Giver's pickup phone" error={errors.giver_pickup_phone}><Input type="tel" value={form.giver_pickup_phone} onChange={set("giver_pickup_phone")} maxLength={32} /></Field>
             <Field label="Giver's pickup address" className="sm:col-span-2" error={errors.giver_pickup_address}><Textarea value={form.giver_pickup_address} onChange={set("giver_pickup_address")} rows={2} maxLength={500} /></Field>
+            {form.handover_method === "dispatch_pickup" && (
+              <Field
+                label="Giver's courier area"
+                htmlFor="listing-courier-area"
+                className="sm:col-span-2"
+                hint={!form.state_id ? "Choose the listing's state first." : !courierAvailable ? "The courier's area list could not be loaded. Try again later." : "Where Redspeed collects the item. Needed to price and book delivery from the giver."}
+                error={errors.courier_town_id ?? errors.courier_city_code}
+              >
+                <AreaPicker
+                  id="listing-courier-area"
+                  areas={courierAreas}
+                  loading={loadingCourierAreas}
+                  value={courierValue}
+                  invalid={!!(errors.courier_town_id ?? errors.courier_city_code)}
+                  placeholder={courierArea && !courierValue && !loadingCourierAreas ? listing.courier_town_name ?? "Saved area" : "Search the giver's area, e.g. Yaba"}
+                  onChange={(area) => setCourierArea(area ? { city_code: area.city_code, id: area.id } : null)}
+                />
+              </Field>
+            )}
             <Field label="Best collection times" error={errors.giver_pickup_times}><Input value={form.giver_pickup_times} onChange={set("giver_pickup_times")} maxLength={160} /></Field>
             <Field label="Notes for the team" error={errors.fulfillment_notes}><Input value={form.fulfillment_notes} onChange={set("fulfillment_notes")} maxLength={1000} /></Field>
           </div>

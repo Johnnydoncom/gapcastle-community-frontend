@@ -15,7 +15,18 @@ import type { SiteInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Mode = "manual" | "automatic";
-type Settings = { listing_approval: Mode; monthly_claim_limit: number; pending_listings: number; updated_at: string | null; updated_by: string | null; site: SiteInfo };
+type PaymentInfo = { bank_name: string; account_name: string; account_number: string; instructions: string };
+type Settings = {
+  listing_approval: Mode; monthly_claim_limit: number; pending_listings: number; updated_at: string | null; updated_by: string | null; site: SiteInfo;
+  payment?: PaymentInfo & { ready: boolean };
+  courier?: { provider: string; configured: boolean };
+};
+
+const PAYMENT_FIELDS: Array<{ key: keyof PaymentInfo; label: string; placeholder?: string; hint?: string; numeric?: boolean }> = [
+  { key: "bank_name", label: "Bank", placeholder: "e.g. GTBank" },
+  { key: "account_number", label: "Account number", placeholder: "10 digits", numeric: true },
+  { key: "account_name", label: "Account name", placeholder: "e.g. Gratis Castle Ltd", hint: "Exactly as the bank shows it, so receivers can check before sending." },
+];
 
 const CONTACT_FIELDS: Array<{ key: keyof SiteInfo; label: string; type?: string; placeholder?: string; hint?: string }> = [
   { key: "contact_email", label: "Contact email", type: "email", placeholder: "info@gapcastle.com", hint: "Shown on the site, and where contact-form messages are emailed." },
@@ -58,6 +69,7 @@ export function AdminSettingsPage() {
   const [choice, setChoice] = useState<Mode | null>(null);
   const [limit, setLimit] = useState<string | null>(null);
   const [site, setSite] = useState<Partial<SiteInfo>>({});
+  const [payment, setPayment] = useState<Partial<PaymentInfo>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const { data, isLoading } = useQuery({
@@ -72,7 +84,9 @@ export function AdminSettingsPage() {
   const limitValid = /^\d+$/.test(selectedLimit) && Number(selectedLimit) >= 1 && Number(selectedLimit) <= 50;
   const siteValue = (key: keyof SiteInfo) => site[key] ?? data?.site?.[key] ?? "";
   const siteDirty = Object.entries(site).some(([key, value]) => value !== (data?.site?.[key as keyof SiteInfo] ?? ""));
-  const dirty = selected !== current || selectedLimit !== currentLimit || siteDirty;
+  const paymentValue = (key: keyof PaymentInfo) => payment[key] ?? data?.payment?.[key] ?? "";
+  const paymentDirty = Object.entries(payment).some(([key, value]) => value !== (data?.payment?.[key as keyof PaymentInfo] ?? ""));
+  const dirty = selected !== current || selectedLimit !== currentLimit || siteDirty || paymentDirty;
 
   async function save() {
     setSaving(true);
@@ -81,11 +95,13 @@ export function AdminSettingsPage() {
         listing_approval: selected,
         monthly_claim_limit: Number(selectedLimit),
         ...(siteDirty ? { site } : {}),
+        ...(paymentDirty ? { payment } : {}),
       });
       queryClient.setQueryData(["admin-settings"], response.data);
       setChoice(null);
       setLimit(null);
       setSite({});
+      setPayment({});
       setErrors({});
       toast.success(response.message);
     } catch (err) {
@@ -166,6 +182,39 @@ export function AdminSettingsPage() {
         {!limitValid && <p className="mt-2 text-xs font-medium text-destructive">Choose a whole number from 1 to 50.</p>}
       </Panel>
 
+      <Panel
+        className="mt-5"
+        title="Delivery payments"
+        description="Receivers who choose delivery pay the courier fee by bank transfer to this account. Staff then confirm the payment in Requests before booking the courier."
+        actions={data?.courier && (
+          <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", data.courier.configured ? "bg-primary-50 text-primary" : "bg-highlight-soft text-highlight-soft-foreground")}>
+            {data.courier.provider} {data.courier.configured ? "connected" : "not connected"}
+          </span>
+        )}
+      >
+        {data?.payment && !data.payment.ready && (
+          <p className="mb-4 rounded-xl bg-highlight-soft px-4 py-3 text-sm text-highlight-soft-foreground">
+            Add the bank, account number and account name. Until then receivers are told the payment details are on their way, and can&apos;t pay for delivery.
+          </p>
+        )}
+        <fieldset disabled={!isAdmin || isLoading} className="grid gap-4 sm:grid-cols-2">
+          {PAYMENT_FIELDS.map((field) => (
+            <Field key={field.key} label={field.label} hint={field.hint} error={errors[`payment.${field.key}`]} className={field.key === "account_name" ? "sm:col-span-2" : undefined}>
+              <Input
+                value={paymentValue(field.key)}
+                onChange={(event) => setPayment((draft) => ({ ...draft, [field.key]: field.numeric ? event.target.value.replace(/\D/g, "").slice(0, 10) : event.target.value }))}
+                inputMode={field.numeric ? "numeric" : undefined}
+                placeholder={field.placeholder}
+                maxLength={field.numeric ? 10 : 160}
+              />
+            </Field>
+          ))}
+          <Field label="Note for receivers (optional)" hint="Shown under the bank details, e.g. what to put as the transfer narration." error={errors["payment.instructions"]} className="sm:col-span-2">
+            <Textarea value={paymentValue("instructions")} onChange={(event) => setPayment((draft) => ({ ...draft, instructions: event.target.value }))} rows={2} maxLength={400} />
+          </Field>
+        </fieldset>
+      </Panel>
+
       <Panel className="mt-5" title="Contact details" description="Shown in the site footer and on the Contact page.">
         <fieldset disabled={!isAdmin || isLoading} className="grid gap-4 sm:grid-cols-2">
           {CONTACT_FIELDS.map((field) => (
@@ -192,7 +241,7 @@ export function AdminSettingsPage() {
       <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
         {isAdmin ? (
           <div className="flex gap-2">
-            {dirty && <Button variant="ghost" onClick={() => { setChoice(null); setLimit(null); setSite({}); setErrors({}); }} disabled={saving}>Cancel</Button>}
+            {dirty && <Button variant="ghost" onClick={() => { setChoice(null); setLimit(null); setSite({}); setPayment({}); setErrors({}); }} disabled={saving}>Cancel</Button>}
             <Button onClick={() => void save()} disabled={!dirty || saving || !limitValid}>{saving ? "Saving…" : "Save changes"}</Button>
           </div>
         ) : (

@@ -16,6 +16,7 @@ import { Input, Select, Textarea } from "@/components/ui/form-fields";
 import { Switch } from "@/components/ui/switch";
 import { useSession } from "@/hooks/use-session";
 import { api } from "@/lib/api";
+import { AreaPicker, useDeliveryAreas } from "@/components/delivery/area-picker";
 
 export type AdminState = {
   id: number; name: string; slug: string; code: string; pickup_enabled: boolean; pickup_available: boolean; sort_order: number;
@@ -26,6 +27,7 @@ type AdminLga = { id: number; name: string; slug: string; state_id: number; stat
 type AdminHub = {
   id: number; state_id: number; name: string; area: string; address: string; landmark: string | null; opening_hours: string | null; phone: string | null;
   notes: string | null; latitude: number | null; longitude: number | null; is_active: boolean; sort_order: number;
+  redspeed_city_code?: string | null; redspeed_town_id?: number | null; redspeed_town_name?: string | null;
   state?: { id: number; name: string; slug: string }; requests_count?: number; state_pickup_enabled: boolean;
 };
 
@@ -348,11 +350,13 @@ export function AdminLgasPage() {
 type HubForm = {
   id?: number; state_id: string; name: string; area: string; address: string; landmark: string; opening_hours: string;
   phone: string; notes: string; latitude: string; longitude: string; sort_order: string; is_active: boolean;
+  redspeed_city_code: string; redspeed_town_id: number | null;
 };
 
 const EMPTY_HUB: HubForm = {
   state_id: "", name: "", area: "", address: "", landmark: "", opening_hours: "Mon–Sat, 9am–5pm",
   phone: "", notes: "", latitude: "", longitude: "", sort_order: "0", is_active: true,
+  redspeed_city_code: "", redspeed_town_id: null,
 };
 
 function hubToForm(hub: AdminHub): HubForm {
@@ -360,6 +364,7 @@ function hubToForm(hub: AdminHub): HubForm {
     id: hub.id, state_id: String(hub.state_id), name: hub.name, area: hub.area, address: hub.address, landmark: hub.landmark ?? "",
     opening_hours: hub.opening_hours ?? "", phone: hub.phone ?? "", notes: hub.notes ?? "", latitude: hub.latitude?.toString() ?? "",
     longitude: hub.longitude?.toString() ?? "", sort_order: String(hub.sort_order ?? 0), is_active: hub.is_active,
+    redspeed_city_code: hub.redspeed_city_code ?? "", redspeed_town_id: hub.redspeed_town_id ?? null,
   };
 }
 
@@ -370,6 +375,7 @@ function hubPayload(form: HubForm) {
     landmark: orNull(form.landmark), opening_hours: orNull(form.opening_hours), phone: orNull(form.phone), notes: orNull(form.notes),
     latitude: form.latitude.trim() ? Number(form.latitude) : null, longitude: form.longitude.trim() ? Number(form.longitude) : null,
     sort_order: Number(form.sort_order) || 0, is_active: form.is_active,
+    redspeed_city_code: form.redspeed_city_code || null, redspeed_town_id: form.redspeed_city_code ? form.redspeed_town_id : null,
   };
 }
 
@@ -503,7 +509,7 @@ export function AdminLocationsPage() {
           <>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="State" error={errors.state_id}>
-                <Select value={form.state_id} onChange={(e) => setForm({ ...form, state_id: e.target.value })} required>
+                <Select value={form.state_id} onChange={(e) => setForm({ ...form, state_id: e.target.value, redspeed_city_code: "", redspeed_town_id: null })} required>
                   <option value="" disabled>Choose a state…</option>
                   <StateOptions states={states} />
                 </Select>
@@ -520,6 +526,7 @@ export function AdminLocationsPage() {
               <Field label="Latitude (optional)" error={errors.latitude}><Input inputMode="decimal" value={form.latitude} onChange={(e) => setForm({ ...form, latitude: e.target.value })} placeholder="6.6018" /></Field>
               <Field label="Longitude (optional)" error={errors.longitude}><Input inputMode="decimal" value={form.longitude} onChange={(e) => setForm({ ...form, longitude: e.target.value })} placeholder="3.3515" /></Field>
             </div>
+            <HubCourierArea form={form} setForm={setForm} error={errors.redspeed_town_id ?? errors.redspeed_city_code} />
             <Field label="Notes for receivers (optional)" error={errors.notes}><Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2} maxLength={1000} placeholder="e.g. Bring a valid ID. Ask for the Gratis Castle desk." /></Field>
             <label className="flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-sm font-medium">
               Open for pickups
@@ -530,6 +537,32 @@ export function AdminLocationsPage() {
       </EditDialog>
       {confirmDialog}
     </div>
+  );
+}
+
+/** The hub's courier area, used as the pickup point when a courier is booked from this hub. */
+function HubCourierArea({ form, setForm, error }: { form: HubForm; setForm: (form: HubForm) => void; error?: string }) {
+  const stateId = Number(form.state_id) || null;
+  const { areas, available, loading } = useDeliveryAreas(stateId);
+  const value = areas.find((area) => area.city_code === form.redspeed_city_code && area.id === form.redspeed_town_id) ?? null;
+
+  return (
+    <Field
+      label="Courier area (Redspeed)"
+      htmlFor="hub-courier-area"
+      error={error}
+      hint={!stateId ? "Choose a state first." : !available ? "The courier's area list could not be loaded. Try again later." : "Needed to book Redspeed deliveries that ship from this hub."}
+    >
+      <AreaPicker
+        id="hub-courier-area"
+        areas={areas}
+        loading={loading}
+        value={value}
+        invalid={!!error}
+        placeholder={form.redspeed_town_id && !value && !loading ? "Saved area not in the current list. Pick again" : "Search the hub's area, e.g. Ikeja"}
+        onChange={(area) => setForm({ ...form, redspeed_city_code: area?.city_code ?? "", redspeed_town_id: area?.id ?? null })}
+      />
+    </Field>
   );
 }
 

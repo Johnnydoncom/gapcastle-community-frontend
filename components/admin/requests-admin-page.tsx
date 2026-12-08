@@ -2,19 +2,21 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Bike, ExternalLink, Loader2, MapPin, PackageCheck, Settings2, Store, Truck, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { CourierPanel, type AdminDelivery } from "@/components/admin/courier-panel";
 import { useAllStates } from "@/components/admin/geography-admin";
 import { DataTable, Field, FilterSelect, PageHeader, Pagination, Pill, RowActions, STATUS_TONE, SearchInput, TableCard, Toolbar, errorMessage, useTableState, type PageMeta } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Select, Textarea } from "@/components/ui/form-fields";
+import { Select, Textarea } from "@/components/ui/form-fields";
 import { api } from "@/lib/api";
 import { REQUEST_STATUS_LABELS, timeAgo } from "@/lib/gapcastle";
 import { listingPath, profilePath } from "@/lib/site";
 import type { FulfillmentStage, OrderCharges } from "@/lib/types";
-import { formatNaira } from "@/lib/utils";
+import { naira } from "@/lib/delivery";
 
 type AdminOrder = {
   id: number;
@@ -26,18 +28,20 @@ type AdminOrder = {
   stage_note: string | null;
   listing: { id: number; title: string; slug: string } | null;
   giver: { name: string; slug: string; email: string } | null;
-  handover: { method: "hub_dropoff" | "dispatch_pickup" | null; method_label: string | null; state: string | null; area: string; pickup_address: string | null; pickup_phone: string | null; pickup_times: string | null } | null;
+  handover: { method: "hub_dropoff" | "dispatch_pickup" | null; method_label: string | null; state: string | null; state_id: number | null; area: string; pickup_address: string | null; pickup_phone: string | null; pickup_times: string | null } | null;
   requester: { name: string; slug: string; email: string } | null;
   recipient: { name: string | null; email: string | null; phone: string | null; alt_phone: string | null; address: string | null; city: string | null; landmark: string | null; notes: string | null; best_time: string | null } | null;
   state: string | null;
+  state_id: number | null;
   hub: string | null;
   charges: OrderCharges;
+  delivery: AdminDelivery | null;
   received_at: string | null;
   created_at: string;
   claimed_at: string | null;
   stage_updated_at: string | null;
 };
-type Page = { data: AdminOrder[]; meta: PageMeta; stages: { value: FulfillmentStage; label: string }[] };
+type Page = { data: AdminOrder[]; meta: PageMeta; stages: { value: FulfillmentStage; label: string }[]; payments_to_confirm: number };
 
 const STAGE_TONE: Record<string, "yellow" | "blue" | "green" | "gray"> = {
   awaiting_handover: "yellow",
@@ -51,13 +55,16 @@ const STAGE_TONE: Record<string, "yellow" | "blue" | "green" | "gray"> = {
  * The orders board. Members never meet, so the Gratis Castle team runs every
  * handover from here: the giver's drop-off or dispatch pickup (with their private
  * address), then free hub collection or delivery to the receiver. Delivery is paid by
- * the receiver: staff quote the fee here before dispatch. Staff move each order
- * through its stages; the receiver is notified at every step.
+ * the receiver by bank transfer: staff confirm the payment here, then book and track
+ * the Redspeed courier. Staff move each order through its stages; the receiver is
+ * notified at every step.
  */
 export function AdminRequestsPage() {
   const queryClient = useQueryClient();
-  const table = useTableState({ status: "accepted", stage: "", method: "", state: "" });
+  const table = useTableState({ status: "accepted", stage: "", method: "", state: "", payment: "" });
   const [managing, setManaging] = useState<AdminOrder | null>(null);
+  const deepLinkedOrder = Number(useSearchParams().get("order")) || null;
+  const [openedDeepLink, setOpenedDeepLink] = useState<number | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin-requests", table.query],
@@ -65,6 +72,13 @@ export function AdminRequestsPage() {
     placeholderData: (previous) => previous,
   });
   const { data: states } = useAllStates();
+
+  // Links in staff emails (?order=ID) open that order straight away (once per link).
+  const deepLinkedRow = deepLinkedOrder && openedDeepLink !== deepLinkedOrder ? data?.data.find((item) => item.id === deepLinkedOrder) : undefined;
+  if (deepLinkedRow) {
+    setOpenedDeepLink(deepLinkedOrder);
+    setManaging(deepLinkedRow);
+  }
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["admin-requests"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-counts"] });
@@ -73,6 +87,13 @@ export function AdminRequestsPage() {
   return (
     <div>
       <PageHeader title="Orders" description="Every order across Nigeria — items are free, hub pickup is free, delivery is paid by the receiver. Run the handover from the giver to the receiver — contact details here are never shown to the other member." />
+
+      {!!data?.payments_to_confirm && table.filters.payment !== "claimed" && (
+        <button type="button" onClick={() => table.setFilter("payment", "claimed")} className="mb-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-primary-200 bg-primary-50/60 px-4 py-3 text-left text-sm hover:border-primary">
+          <span><strong>{data.payments_to_confirm} delivery payment{data.payments_to_confirm === 1 ? "" : "s"} to check.</strong> Receivers say they have transferred the fee — confirm it so the courier can be booked.</span>
+          <span className="shrink-0 font-semibold text-primary">Review →</span>
+        </button>
+      )}
 
       <TableCard>
         <Toolbar>
@@ -92,6 +113,12 @@ export function AdminRequestsPage() {
             <option value="">Pickup & delivery</option>
             <option value="pickup">Hub pickup</option>
             <option value="delivery">Delivery</option>
+          </FilterSelect>
+          <FilterSelect label="Delivery payment" value={table.filters.payment} onChange={(value) => table.setFilter("payment", value)}>
+            <option value="">Any payment</option>
+            <option value="claimed">To confirm</option>
+            <option value="unpaid">Awaiting payment</option>
+            <option value="paid">Paid</option>
           </FilterSelect>
           <FilterSelect label="State" value={table.filters.state} onChange={(value) => table.setFilter("state", value)}>
             <option value="">All states</option>
@@ -127,11 +154,17 @@ export function AdminRequestsPage() {
                   {row.fulfillment_method === "pickup" ? "Hub collection" : "Delivery"}
                   {row.fulfillment_method === "delivery" && (
                     <span className={row.charges?.delivery_fee_status === "quoted" ? "text-muted-foreground" : "font-semibold text-brand-yellow-700"}>
-                      · {typeof row.charges?.delivery === "number" ? formatNaira(row.charges.delivery) : "fee not set"}
+                      · {typeof row.charges?.delivery === "number" ? naira(row.charges.delivery) : "fee not set"}
                     </span>
                   )}
                 </p>
-                <p className="max-w-48 truncate text-muted-foreground">{row.fulfillment_method === "pickup" ? row.hub ?? "—" : [row.recipient?.city, row.state].filter(Boolean).join(", ") || "—"}</p>
+                <p className="max-w-48 truncate text-muted-foreground">{row.fulfillment_method === "pickup" ? row.hub ?? "—" : [row.delivery?.area ?? row.recipient?.city, row.state].filter(Boolean).join(", ") || "—"}</p>
+                {row.delivery && row.status === "accepted" && (
+                  <p className="mt-0.5 flex flex-wrap gap-1">
+                    <Pill tone={row.delivery.payment.status === "paid" ? "green" : row.delivery.payment.status === "claimed" ? "blue" : "yellow"}>{row.delivery.payment.label}</Pill>
+                    {row.delivery.shipment.waybill && <Pill tone="gray">{row.delivery.shipment.waybill}</Pill>}
+                  </p>
+                )}
               </td>
               <td>
                 {row.status === "accepted" && row.fulfillment_stage ? (
@@ -164,8 +197,6 @@ export function AdminRequestsPage() {
 function ManageOrderDialog({ order, stages, onClose, onSaved }: { order: AdminOrder | null; stages: Page["stages"]; onClose: () => void; onSaved: (order: AdminOrder) => void }) {
   const [stage, setStage] = useState<string>("");
   const [note, setNote] = useState("");
-  const [fee, setFee] = useState("");
-  const [feeNote, setFeeNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [openedFor, setOpenedFor] = useState<number | null>(null);
 
@@ -173,32 +204,26 @@ function ManageOrderDialog({ order, stages, onClose, onSaved }: { order: AdminOr
     setOpenedFor(order.id);
     setStage(order.fulfillment_stage ?? "awaiting_handover");
     setNote("");
-    setFee(typeof order.charges?.delivery === "number" ? String(order.charges.delivery) : "");
-    setFeeNote(order.charges?.delivery_fee_note ?? "");
   }
 
   const isPickup = order?.fulfillment_method === "pickup";
   const availableStages = stages.filter((item) => (isPickup ? item.value !== "out_for_delivery" : item.value !== "ready_for_pickup"));
   const inProgress = order?.status === "accepted";
 
-  async function run(action: "stage" | "delivery_fee" | "complete" | "cancel") {
+  async function run(action: "stage" | "complete" | "cancel") {
     if (!order) return;
-    if (action === "delivery_fee" && (fee.trim() === "" || Number.isNaN(Number(fee)) || Number(fee) < 0)) {
-      toast.error("Enter the delivery fee in naira, e.g. 3500.");
-      return;
-    }
-    if (action === "cancel" && !confirm(`Cancel order ${order.order_number}? The item becomes available to other members again.`)) return;
+    const booked = order.delivery?.shipment.booked;
+    if (action === "cancel" && !confirm(`Cancel order ${order.order_number}? The item becomes available to other members again.${booked ? " The Redspeed booking will be cancelled too." : ""}${order.delivery?.payment.status === "paid" ? " Remember to refund the receiver's delivery fee." : ""}`)) return;
     if (action === "complete" && !confirm(`Mark order ${order.order_number} as completed? The item will be marked as given away.`)) return;
     setBusy(action);
     try {
       const response = await api.patch<{ data: AdminOrder; message: string }>(`admin/requests/${order.id}`, {
         action,
         ...(action === "stage" ? { stage } : {}),
-        ...(action === "delivery_fee" ? { delivery_fee: Number(fee) } : {}),
-        note: (action === "delivery_fee" ? feeNote : note).trim() || null,
+        note: note.trim() || null,
       });
       toast.success(response.message);
-      if (action !== "delivery_fee") setNote("");
+      setNote("");
       onSaved(response.data);
     } catch (err) {
       toast.error(errorMessage(err, "Could not update the order"));
@@ -242,7 +267,7 @@ function ManageOrderDialog({ order, stages, onClose, onSaved }: { order: AdminOr
                   <p className="mt-1">{order.hub ?? "—"}</p>
                 ) : (
                   <>
-                    <p className="mt-1">{[order.recipient?.address, order.recipient?.city, order.state].filter(Boolean).join(", ") || "—"}</p>
+                    <p className="mt-1">{[order.recipient?.address, order.delivery?.area ?? order.recipient?.city, order.state].filter(Boolean).join(", ") || "—"}</p>
                     {order.recipient?.landmark && <p className="text-muted-foreground">Near {order.recipient.landmark}</p>}
                     {order.recipient?.notes && <p className="text-muted-foreground">Note: {order.recipient.notes}</p>}
                   </>
@@ -251,30 +276,16 @@ function ManageOrderDialog({ order, stages, onClose, onSaved }: { order: AdminOr
               </InfoCard>
             </div>
 
-            {!isPickup && (
-              <div className="space-y-3 rounded-2xl border border-brand-yellow-300 bg-highlight-soft/40 p-4">
-                <p className="text-sm font-semibold">
-                  Delivery fee <span className="font-normal text-muted-foreground">· paid by the receiver ·{" "}
-                    {typeof order.charges?.delivery === "number" ? `quoted ${formatNaira(order.charges.delivery)}${order.charges.delivery_fee_quoted_at ? ` ${timeAgo(order.charges.delivery_fee_quoted_at)}` : ""}` : "not quoted yet"}
-                  </span>
-                </p>
-                {inProgress ? (
-                  <>
-                    <div className="grid gap-3 sm:grid-cols-[160px_1fr_auto] sm:items-end">
-                      <Field label="Amount (₦)">
-                        <Input type="number" inputMode="decimal" min={0} step="50" value={fee} onChange={(event) => setFee(event.target.value)} placeholder="e.g. 3500" />
-                      </Field>
-                      <Field label="Note to the receiver (optional)">
-                        <Input value={feeNote} onChange={(event) => setFeeNote(event.target.value)} maxLength={500} placeholder="e.g. Interstate dispatch via GIG, pay on delivery" />
-                      </Field>
-                      <Button onClick={() => run("delivery_fee")} disabled={!!busy}>
-                        {busy === "delivery_fee" && <Loader2 className="size-4 animate-spin" />} {typeof order.charges?.delivery === "number" ? "Update fee" : "Save fee"}
-                      </Button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">Quote the fee before dispatch. The receiver is notified privately and sees it on their order — it is never shown to the giver.</p>
-                  </>
-                ) : null}
-              </div>
+            {!isPickup && order.delivery && (
+              <CourierPanel<AdminOrder>
+                key={order.id}
+                orderId={order.id}
+                delivery={order.delivery}
+                inProgress={!!inProgress}
+                receiverStateId={order.state_id}
+                giverStateId={order.handover?.state_id ?? null}
+                onSaved={onSaved}
+              />
             )}
 
             {inProgress ? (
