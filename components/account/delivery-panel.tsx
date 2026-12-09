@@ -34,7 +34,8 @@ export function DeliveryPanel({ order, onChanged }: { order: ItemRequest; onChan
 
 function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delivery: OrderDelivery; onChanged: () => void }) {
   const { quote, payment } = delivery;
-  const methods = payment.methods ?? [];
+  // An API without payment gateways (before ALATPay) only offers the bank transfer.
+  const methods = payment.methods ?? (payment.bank?.ready ? [{ key: "bank_transfer" as const, label: "Bank transfer" }] : []);
   const [method, setMethod] = useState<PaymentGatewayKey | null>(null);
   const [confirming, setConfirming] = useState(false);
   const chosen = method && methods.some((option) => option.key === method) ? method : methods[0]?.key ?? null;
