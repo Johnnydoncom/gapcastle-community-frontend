@@ -23,7 +23,11 @@ export type AdminDelivery = {
   package_size: PackageSize;
   package_size_label: string;
   quote: { fee: number | null; vat: number | null; total: number; source: "redspeed" | "manual"; quoted_at: string | null } | null;
-  payment: { status: DeliveryPaymentStatus; label: string; payer: string | null; claimed_at: string | null; confirmed_at: string | null; note: string | null };
+  payment: {
+    status: DeliveryPaymentStatus; label: string; payer: string | null; claimed_at: string | null; confirmed_at: string | null; note: string | null;
+    /** How the fee was paid, and whether it was confirmed automatically (ALATPay) rather than by staff. */
+    gateway?: "alatpay" | "bank_transfer" | null; gateway_label?: string | null; automatic?: boolean;
+  };
   shipment: { booked: boolean; waybill: string | null; booked_at: string | null; status: string | null; status_code: number | null; events: ShipmentEvent[]; synced_at: string | null; delivered_at: string | null };
   can_book: boolean;
   book_blocker: string | null;
@@ -35,8 +39,9 @@ const PAYMENT_TONE: Record<DeliveryPaymentStatus, "yellow" | "blue" | "green"> =
 
 /**
  * Staff side of courier delivery, in three steps: price (Redspeed quote, re-price after
- * fixing the size or area, or a manual fee as a fallback), payment (confirm or reject the
- * receiver's bank transfer), and courier (book, track, cancel).
+ * fixing the size or area, or a manual fee as a fallback), payment (ALATPay payments are
+ * confirmed automatically; staff confirm or reject bank transfers), and courier (booked
+ * automatically once paid and ready; staff can book, track or cancel by hand).
  */
 export function CourierPanel<T>({ orderId, delivery, inProgress, receiverStateId, giverStateId, onSaved }: {
   orderId: number;
@@ -158,8 +163,14 @@ export function CourierPanel<T>({ orderId, delivery, inProgress, receiverStateId
             {payment.claimed_at ? ` · ${timeAgo(payment.claimed_at)}` : ""}. Check the bank account for narration <strong>order number</strong>.
           </p>
         )}
-        {payment.status === "unpaid" && <p className="text-xs text-muted-foreground">{quote ? "Waiting for the receiver's bank transfer. You can confirm it here if it has already arrived." : "Price the delivery first."}</p>}
-        {paid && <p className="flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" /> Confirmed {payment.confirmed_at ? timeAgo(payment.confirmed_at) : ""}{payment.payer ? ` · from ${payment.payer}` : ""}</p>}
+        {payment.status === "unpaid" && <p className="text-xs text-muted-foreground">{quote ? "Waiting for the receiver to pay online with ALATPay (confirmed automatically) or by bank transfer. You can confirm a transfer here if it has already arrived." : "Price the delivery first."}</p>}
+        {paid && (
+          <p className="flex items-center gap-1.5 text-sm text-success">
+            <CheckCircle2 className="size-4" />
+            {payment.automatic ? "Confirmed automatically" : "Confirmed"} {payment.confirmed_at ? timeAgo(payment.confirmed_at) : ""}
+            {payment.gateway_label ? ` · ${payment.gateway_label}` : ""}{payment.payer ? ` · ${payment.payer}` : ""}
+          </p>
+        )}
         {payment.note && !paid && <p className="flex gap-1.5 text-xs text-destructive"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> Last note to receiver: {payment.note}</p>}
 
         {inProgress && !paid && quote && (

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowRight, Check, ShieldCheck, Zap } from "lucide-react";
+import { ArrowRight, Banknote, Check, Copy, CreditCard, ShieldCheck, Truck, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Field, PageHeader, Panel, errorMessage, fieldErrors } from "@/components/admin/ui";
 import { Input, Textarea } from "@/components/ui/form-fields";
@@ -16,11 +16,28 @@ import { cn } from "@/lib/utils";
 
 type Mode = "manual" | "automatic";
 type PaymentInfo = { bank_name: string; account_name: string; account_number: string; instructions: string };
+type GatewayKey = "alatpay" | "bank_transfer";
+type AlatpayKeys = { business_id: string; public_key: string; secret_key: string; webhook_secret: string };
+type Gateways = {
+  default: GatewayKey;
+  auto_book_courier: boolean;
+  alatpay: { label: string; enabled: boolean; configured: boolean; business_id: string | null; public_key: string | null; secret_key: string | null; webhook_secret: string | null; webhook_url: string };
+  bank_transfer: { label: string; enabled: boolean; configured: boolean };
+};
+type GatewayDraft = { default?: GatewayKey; auto_book_courier?: boolean; alatpay_enabled?: boolean; bank_transfer_enabled?: boolean; alatpay?: Partial<AlatpayKeys> };
 type Settings = {
   listing_approval: Mode; monthly_claim_limit: number; pending_listings: number; updated_at: string | null; updated_by: string | null; site: SiteInfo;
   payment?: PaymentInfo & { ready: boolean };
   courier?: { provider: string; configured: boolean };
+  gateways?: Gateways;
 };
+
+const ALATPAY_FIELDS: Array<{ key: keyof AlatpayKeys; label: string; secret?: boolean; hint: string }> = [
+  { key: "business_id", label: "Business ID", hint: "ALATPay portal › Business › Business ID." },
+  { key: "public_key", label: "Public key", hint: "Used by the payment popup in the browser." },
+  { key: "secret_key", label: "Secret key", secret: true, hint: "Stays on the server — used to confirm every payment with ALATPay." },
+  { key: "webhook_secret", label: "Webhook secret key", secret: true, hint: "From the ALATPay portal's webhook settings." },
+];
 
 const PAYMENT_FIELDS: Array<{ key: keyof PaymentInfo; label: string; placeholder?: string; hint?: string; numeric?: boolean }> = [
   { key: "bank_name", label: "Bank", placeholder: "e.g. GTBank" },
@@ -70,6 +87,7 @@ export function AdminSettingsPage() {
   const [limit, setLimit] = useState<string | null>(null);
   const [site, setSite] = useState<Partial<SiteInfo>>({});
   const [payment, setPayment] = useState<Partial<PaymentInfo>>({});
+  const [gateways, setGateways] = useState<GatewayDraft>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const { data, isLoading } = useQuery({
@@ -86,7 +104,14 @@ export function AdminSettingsPage() {
   const siteDirty = Object.entries(site).some(([key, value]) => value !== (data?.site?.[key as keyof SiteInfo] ?? ""));
   const paymentValue = (key: keyof PaymentInfo) => payment[key] ?? data?.payment?.[key] ?? "";
   const paymentDirty = Object.entries(payment).some(([key, value]) => value !== (data?.payment?.[key as keyof PaymentInfo] ?? ""));
-  const dirty = selected !== current || selectedLimit !== currentLimit || siteDirty || paymentDirty;
+  const saved = data?.gateways;
+  const defaultGateway = gateways.default ?? saved?.default ?? "alatpay";
+  const alatpayOn = gateways.alatpay_enabled ?? saved?.alatpay.enabled ?? true;
+  const bankOn = gateways.bank_transfer_enabled ?? saved?.bank_transfer.enabled ?? true;
+  const autoBook = gateways.auto_book_courier ?? saved?.auto_book_courier ?? true;
+  const alatpayValue = (key: keyof AlatpayKeys) => gateways.alatpay?.[key] ?? (key === "secret_key" || key === "webhook_secret" ? "" : saved?.alatpay[key] ?? "");
+  const gatewaysDirty = Object.keys(gateways).length > 0;
+  const dirty = selected !== current || selectedLimit !== currentLimit || siteDirty || paymentDirty || gatewaysDirty;
 
   async function save() {
     setSaving(true);
@@ -96,12 +121,14 @@ export function AdminSettingsPage() {
         monthly_claim_limit: Number(selectedLimit),
         ...(siteDirty ? { site } : {}),
         ...(paymentDirty ? { payment } : {}),
+        ...(gatewaysDirty ? { gateways } : {}),
       });
       queryClient.setQueryData(["admin-settings"], response.data);
       setChoice(null);
       setLimit(null);
       setSite({});
       setPayment({});
+      setGateways({});
       setErrors({});
       toast.success(response.message);
     } catch (err) {
@@ -184,8 +211,87 @@ export function AdminSettingsPage() {
 
       <Panel
         className="mt-5"
-        title="Delivery payments"
-        description="Receivers who choose delivery pay the courier fee by bank transfer to this account. Staff then confirm the payment in Requests before booking the courier."
+        title="Payment gateways"
+        description="How receivers pay delivery fees. ALATPay payments are confirmed automatically and the courier is booked without anyone stepping in; bank transfers wait for staff to confirm them."
+      >
+        <fieldset disabled={!isAdmin || isLoading} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {([
+              { key: "alatpay" as const, on: alatpayOn, title: saved?.alatpay.label ?? "ALATPay (Wema Bank)", text: "Card, bank transfer, USSD and ALAT. Confirmed instantly.", icon: CreditCard, ready: saved?.alatpay.configured, toggle: (on: boolean) => setGateways((draft) => ({ ...draft, alatpay_enabled: on })) },
+              { key: "bank_transfer" as const, on: bankOn, title: "Bank transfer", text: "Manual transfer to the account below. Staff confirm each one.", icon: Banknote, ready: saved?.bank_transfer.configured, toggle: (on: boolean) => setGateways((draft) => ({ ...draft, bank_transfer_enabled: on })) },
+            ]).map((gateway) => (
+              <div key={gateway.key} className={cn("rounded-2xl border-2 p-4", gateway.on ? "border-primary-200 bg-primary-50/40" : "border-border")}>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex items-center gap-2 font-bold"><gateway.icon className="size-4 text-primary" /> {gateway.title}</span>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                    <input type="checkbox" className="size-4 accent-[var(--color-primary)]" checked={gateway.on} onChange={(event) => gateway.toggle(event.target.checked)} />
+                    {gateway.on ? "On" : "Off"}
+                  </label>
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">{gateway.text}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className={cn("rounded-full px-2.5 py-1 text-[11px] font-semibold", gateway.ready ? "bg-success-soft text-success" : "bg-highlight-soft text-highlight-soft-foreground")}>
+                    {gateway.ready ? "Set up" : gateway.key === "alatpay" ? "Keys missing" : "Bank details missing"}
+                  </span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+                    <input type="radio" name="default-gateway" className="size-3.5 accent-[var(--color-primary)]" checked={defaultGateway === gateway.key} onChange={() => setGateways((draft) => ({ ...draft, default: gateway.key }))} />
+                    Default
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+          {errors["gateways.default"] && <p className="text-xs font-medium text-destructive">{errors["gateways.default"]}</p>}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {ALATPAY_FIELDS.map((field) => (
+              <Field
+                key={field.key}
+                label={`ALATPay ${field.label.replace(/^(Public|Secret|Webhook)/, (word) => word.toLowerCase())}`}
+                hint={field.secret && saved?.alatpay[field.key] ? `Saved (${saved.alatpay[field.key]}). Leave blank to keep it. ${field.hint}` : field.hint}
+                error={errors[`gateways.alatpay.${field.key}`]}
+              >
+                <Input
+                  type={field.secret ? "password" : "text"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={alatpayValue(field.key)}
+                  onChange={(event) => setGateways((draft) => ({ ...draft, alatpay: { ...draft.alatpay, [field.key]: event.target.value } }))}
+                  placeholder={field.secret ? (saved?.alatpay[field.key] ? "•••••••• (unchanged)" : "Paste the key") : undefined}
+                  className="font-mono text-xs"
+                  maxLength={160}
+                />
+              </Field>
+            ))}
+          </div>
+
+          {saved?.alatpay.webhook_url && (
+            <div className="rounded-xl bg-muted/60 px-4 py-3 text-sm">
+              <p className="font-semibold">ALATPay webhook URL</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Add this in the ALATPay portal so payments are confirmed even if the receiver closes the page.</p>
+              <div className="mt-2 flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-lg bg-card px-2.5 py-1.5 font-mono text-xs">{saved.alatpay.webhook_url}</code>
+                <Button type="button" variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(saved.alatpay.webhook_url).then(() => toast.success("Webhook URL copied"), () => toast.error("Couldn't copy — select it and copy by hand."))}>
+                  <Copy className="size-4" /> Copy
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border px-4 py-3">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-primary)]" checked={autoBook} onChange={(event) => setGateways((draft) => ({ ...draft, auto_book_courier: event.target.checked }))} />
+            <span className="text-sm">
+              <span className="flex items-center gap-1.5 font-semibold"><Truck className="size-4 text-primary" /> Book the courier automatically</span>
+              <span className="mt-0.5 block text-muted-foreground">As soon as a delivery fee is paid and the item is ready (at the hub, or with the giver for courier collection), book Redspeed without waiting for staff. Turn off to book every courier by hand.</span>
+            </span>
+          </label>
+        </fieldset>
+      </Panel>
+
+      <Panel
+        className="mt-5"
+        title="Bank transfer details"
+        description="Receivers who pay by bank transfer send the courier fee to this account. Staff then confirm each transfer in Orders."
         actions={data?.courier && (
           <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", data.courier.configured ? "bg-primary-50 text-primary" : "bg-highlight-soft text-highlight-soft-foreground")}>
             {data.courier.provider} {data.courier.configured ? "connected" : "not connected"}
@@ -194,7 +300,7 @@ export function AdminSettingsPage() {
       >
         {data?.payment && !data.payment.ready && (
           <p className="mb-4 rounded-xl bg-highlight-soft px-4 py-3 text-sm text-highlight-soft-foreground">
-            Add the bank, account number and account name. Until then receivers are told the payment details are on their way, and can&apos;t pay for delivery.
+            Add the bank, account number and account name. Until then bank transfer isn&apos;t offered to receivers.
           </p>
         )}
         <fieldset disabled={!isAdmin || isLoading} className="grid gap-4 sm:grid-cols-2">
@@ -241,7 +347,7 @@ export function AdminSettingsPage() {
       <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
         {isAdmin ? (
           <div className="flex gap-2">
-            {dirty && <Button variant="ghost" onClick={() => { setChoice(null); setLimit(null); setSite({}); setPayment({}); setErrors({}); }} disabled={saving}>Cancel</Button>}
+            {dirty && <Button variant="ghost" onClick={() => { setChoice(null); setLimit(null); setSite({}); setPayment({}); setGateways({}); setErrors({}); }} disabled={saving}>Cancel</Button>}
             <Button onClick={() => void save()} disabled={!dirty || saving || !limitValid}>{saving ? "Saving…" : "Save changes"}</Button>
           </div>
         ) : (

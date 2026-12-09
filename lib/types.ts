@@ -153,6 +153,21 @@ export type DeliveryQuote = {
 
 export type DeliveryPaymentStatus = "unpaid" | "claimed" | "paid";
 
+/** Ways to pay a delivery fee: ALATPay (Wema Bank, confirmed automatically) or a bank transfer staff confirm. */
+export type PaymentGatewayKey = "alatpay" | "bank_transfer";
+
+/** What the ALATPay popup needs for one payment attempt (from POST requests/{id}/delivery-payment/alatpay). */
+export type AlatpayCheckout = {
+  reference: string;
+  amount: number;
+  currency: "NGN";
+  business_id: string;
+  public_key: string;
+  script_url: string;
+  customer: { email: string; phone: string; first_name: string; last_name: string };
+  metadata: Record<string, string>;
+};
+
 export type ShipmentEvent = { label: string; location: string | null; at: string | null };
 
 /** Courier delivery details of an order — receiver and staff only. */
@@ -171,10 +186,16 @@ export type OrderDelivery = {
     claimed_at: string | null;
     confirmed_at: string | null;
     note: string | null;
+    /** Which way the fee was paid, once paid. */
+    gateway: PaymentGatewayKey | null;
+    gateway_label: string | null;
+    /** How the receiver can pay right now, the default first. Empty when nothing is due. */
+    methods?: Array<{ key: PaymentGatewayKey; label: string }>;
     bank: { bank_name: string; account_name: string; account_number: string; instructions: string; ready: boolean } | null;
   };
   shipment: { waybill: string | null; booked_at: string | null; status: string | null; events: ShipmentEvent[]; synced_at: string | null; delivered_at: string | null } | null;
   can_mark_paid: boolean;
+  can_pay_online?: boolean;
   can_refresh_tracking: boolean;
 };
 

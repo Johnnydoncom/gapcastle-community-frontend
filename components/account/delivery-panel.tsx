@@ -1,20 +1,22 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { AlertTriangle, Banknote, Check, CheckCircle2, Copy, Hourglass, Loader2, RefreshCw, Truck } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Banknote, Check, CheckCircle2, Copy, CreditCard, Hourglass, Loader2, Lock, RefreshCw, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/form-fields";
 import { TimeAgo } from "@/components/ui/time-ago";
+import { alatpayTransactionId, loadAlatpay } from "@/lib/alatpay";
 import { ApiError, api } from "@/lib/api";
 import { naira } from "@/lib/delivery";
-import type { ItemRequest, OrderDelivery } from "@/lib/types";
+import type { AlatpayCheckout, ItemRequest, OrderDelivery, PaymentGatewayKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
- * The receiver's delivery box on an order: the fee and how to pay it by bank transfer,
- * where the payment check is, and — once booked — the courier's tracking.
+ * The receiver's delivery box on an order: the fee and how to pay it — online with ALATPay
+ * (confirmed automatically, the default) or by bank transfer (checked by staff) — where
+ * the payment is, and, once booked, the courier's tracking.
  */
 export function DeliveryPanel({ order, onChanged }: { order: ItemRequest; onChanged: () => void }) {
   const delivery = order.delivery;
@@ -32,6 +34,29 @@ export function DeliveryPanel({ order, onChanged }: { order: ItemRequest; onChan
 
 function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delivery: OrderDelivery; onChanged: () => void }) {
   const { quote, payment } = delivery;
+  const methods = payment.methods ?? [];
+  const [method, setMethod] = useState<PaymentGatewayKey | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const chosen = method && methods.some((option) => option.key === method) ? method : methods[0]?.key ?? null;
+  const refresh = useRef(onChanged);
+  useEffect(() => {
+    refresh.current = onChanged;
+  }, [onChanged]);
+
+  // While ALATPay is still settling a payment, check back every few seconds for up to two minutes.
+  useEffect(() => {
+    if (!confirming || payment.status === "paid") return;
+    let checks = 0;
+    const timer = setInterval(() => {
+      checks += 1;
+      refresh.current();
+      if (checks >= 15) {
+        clearInterval(timer);
+        setConfirming(false);
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [confirming, payment.status]);
 
   if (!quote) {
     return (
@@ -44,7 +69,7 @@ function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delive
   if (payment.status === "paid") {
     return (
       <Notice tone="success" icon={CheckCircle2}>
-        <p><strong>Delivery fee paid — {naira(quote.total)}.</strong> {delivery.shipment ? "Your item is booked with the courier." : "We'll book the courier as soon as the item is ready and send you the tracking number."}</p>
+        <p><strong>Delivery fee paid — {naira(quote.total)}{payment.gateway_label ? ` via ${payment.gateway_label}` : ""}.</strong> {delivery.shipment ? "Your item is booked with the courier." : "We'll book the courier as soon as the item is ready and send you the tracking number."}</p>
       </Notice>
     );
   }
@@ -54,6 +79,14 @@ function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delive
       <Notice tone="info" icon={Hourglass}>
         <p><strong>Checking your transfer of {naira(quote.total)}.</strong> This usually takes a few working hours — we&apos;ll email you as soon as it&apos;s confirmed.</p>
         {payment.payer && <p className="mt-0.5 opacity-80">Paid from: {payment.payer}</p>}
+      </Notice>
+    );
+  }
+
+  if (confirming) {
+    return (
+      <Notice tone="info" icon={Loader2}>
+        <p><strong>Confirming your payment of {naira(quote.total)} with ALATPay…</strong> This page updates by itself — please don&apos;t pay again.</p>
       </Notice>
     );
   }
@@ -77,7 +110,36 @@ function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delive
         </p>
       )}
 
-      {bank?.ready ? (
+      {methods.length > 1 && (
+        <div role="radiogroup" aria-label="How do you want to pay?" className="mx-3.5 mt-3 grid grid-cols-2 gap-1 rounded-xl bg-card/70 p-1">
+          {methods.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="radio"
+              aria-checked={chosen === option.key}
+              onClick={() => setMethod(option.key)}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition",
+                chosen === option.key ? "bg-primary text-primary-foreground shadow-sm" : "text-foreground hover:bg-muted",
+              )}
+            >
+              {option.key === "alatpay" ? <CreditCard className="size-3.5" /> : <Banknote className="size-3.5" />}
+              {option.key === "alatpay" ? "Pay online" : "Bank transfer"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {chosen === "alatpay" && delivery.can_pay_online ? (
+        <div className="px-3.5 pb-3.5 pt-3">
+          <p className="text-xs opacity-90">Pay securely with ALATPay by Wema Bank — card, bank transfer, USSD or ALAT. Your payment is confirmed instantly and we book the courier straight away. ALATPay may add a small processing fee, shown before you pay.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <AlatpayButton order={order} amount={quote.total} onConfirming={setConfirming} onDone={onChanged} />
+            <p className="flex items-center gap-1 text-[11px] opacity-80"><Lock className="size-3" /> Only pay through this button. Never pay the giver, a rider or anyone else.</p>
+          </div>
+        </div>
+      ) : chosen === "bank_transfer" && bank?.ready ? (
         <>
           <dl className="mx-3.5 mt-3 divide-y divide-brand-yellow-300/60 rounded-xl bg-card/70 text-sm text-foreground">
             <CopyRow label="Bank" value={bank.bank_name} />
@@ -93,7 +155,7 @@ function PaymentBox({ order, delivery, onChanged }: { order: ItemRequest; delive
           </div>
         </>
       ) : (
-        <p className="px-3.5 pb-3.5 pt-2 text-xs">Payment details are on their way — we&apos;ll email them to you. Please don&apos;t pay anyone in the meantime.</p>
+        <p className="px-3.5 pb-3.5 pt-2 text-xs">Payment options are on their way — we&apos;ll email you when you can pay. Please don&apos;t pay anyone in the meantime.</p>
       )}
     </div>
   );
@@ -155,6 +217,70 @@ function TrackingBox({ order, delivery, onChanged }: { order: ItemRequest; deliv
       )}
       {shipment.synced_at && <p className="mt-2 text-[11px] text-muted-foreground">Last checked <TimeAgo iso={shipment.synced_at} /></p>}
     </div>
+  );
+}
+
+/**
+ * Opens the ALATPay popup for a fresh payment attempt. ALATPay's callback only tells us the
+ * transaction id: the API confirms it with ALATPay before the order is marked paid.
+ */
+function AlatpayButton({ order, amount, onConfirming, onDone }: { order: ItemRequest; amount: number; onConfirming: (active: boolean) => void; onDone: () => void }) {
+  const [opening, setOpening] = useState(false);
+  const handled = useRef(false);
+
+  async function pay() {
+    setOpening(true);
+    handled.current = false;
+    try {
+      const { data: checkout } = await api.post<{ data: AlatpayCheckout }>(`requests/${order.id}/delivery-payment/alatpay`);
+      await loadAlatpay(checkout.script_url);
+
+      const popup = window.Alatpay!.setup({
+        apiKey: checkout.public_key,
+        businessId: checkout.business_id,
+        email: checkout.customer.email,
+        phone: checkout.customer.phone,
+        firstName: checkout.customer.first_name,
+        lastName: checkout.customer.last_name,
+        currency: checkout.currency,
+        amount: checkout.amount,
+        metadata: checkout.metadata,
+        onTransaction: (response: unknown) => void verify(checkout.reference, response),
+        onClose: () => setOpening(false),
+      });
+      popup.show();
+    } catch (err) {
+      toast.error(err instanceof ApiError || err instanceof Error ? err.message : "Couldn't open ALATPay. Please try again.");
+      setOpening(false);
+    }
+  }
+
+  async function verify(reference: string, response: unknown) {
+    const transactionId = alatpayTransactionId(response);
+    if (handled.current || !transactionId) return;
+    handled.current = true;
+    onConfirming(true);
+    try {
+      const result = await api.post<{ message: string; data: ItemRequest }>(`requests/${order.id}/delivery-payment/alatpay/verify`, { reference, transaction_id: transactionId });
+      if (result.data.delivery?.payment.status === "paid") {
+        toast.success(result.message);
+        onConfirming(false);
+      } else {
+        toast.info(result.message);
+      }
+    } catch (err) {
+      onConfirming(false);
+      toast.error(err instanceof ApiError ? err.message : "We couldn't confirm your payment yet. This page will update once ALATPay confirms it.");
+    } finally {
+      setOpening(false);
+      onDone();
+    }
+  }
+
+  return (
+    <Button size="sm" onClick={() => void pay()} disabled={opening}>
+      {opening ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />} Pay {naira(amount)} securely
+    </Button>
   );
 }
 
